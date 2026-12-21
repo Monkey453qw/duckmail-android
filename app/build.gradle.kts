@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.Test
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -51,6 +53,13 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+}
+
+tasks.withType<Test>().configureEach {
+    // Robolectric fetches its android-all jar at test runtime; repo1.maven.org rate-limits
+    // GitHub runners (HTTP 429), so point it at Google's Maven Central mirror.
+    systemProperty("robolectric.dependency.repo.id", "gcs")
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
 }
 
 dependencies {
