@@ -386,7 +386,7 @@ internal fun MainActivity.showAboutDialog() {
             "quack.duckduckgo.com over HTTPS.",
     )
     para(
-        "DuckMail 1.0.0 · Not affiliated with DuckDuckGo. quack.duckduckgo.com is an internal endpoint " +
+        "DuckMail 1.0.1 · Not affiliated with DuckDuckGo. quack.duckduckgo.com is an internal endpoint " +
             "and may change or rate-limit without notice.",
         top = 14, color = p.inkMuted, size = 11.5f,
     )
@@ -609,7 +609,7 @@ internal fun MainActivity.showSettings() {
     bodyAdd(changeBtn, top = 8, height = dpi(48))
     bodyAdd(
         t(
-            "DuckMail 1.0.0 · Local-only history. No telemetry, no logs. Not affiliated with DuckDuckGo.",
+            "DuckMail 1.0.1 · Local-only history. No telemetry, no logs. Not affiliated with DuckDuckGo.",
             11.5f, p.inkMuted,
         ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
         top = 12,

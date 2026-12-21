@@ -1,6 +1,6 @@
 # DuckMail — Design Specification
 
-Status: **implemented — v1.0.0 in this repository** (single-activity neumorphic UI per the
+Status: **implemented — v1.0.1 in this repository** (single-activity neumorphic UI per the
 approved prototype; see section 4A for the additional agreed behaviours).
 Source of API facts: DuckDuckGo Android tag `5.308.0`
 (`https://github.com/duckduckgo/Android/archive/refs/tags/5.308.0.zip`).
@@ -54,7 +54,7 @@ like a password; if the app starts returning 401, repeat for a fresh token.
 |---|---|
 | Name | **DuckMail** |
 | Package | `com.monkey453qw.duckmail` |
-| Version | `1.0.0` (versionCode 1) |
+| Version | `1.0.1` (versionCode 2) |
 | minSdk | **31 (Android 12)** |
 | target / compile SDK | 34 |
 | ABI | none — pure Kotlin, no native `.so` → runs on **arm64-v8a** and all others |
