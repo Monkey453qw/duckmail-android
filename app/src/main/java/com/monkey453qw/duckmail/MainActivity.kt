@@ -990,6 +990,7 @@ class MainActivity : Activity() {
                     Banner("Unexpected response from DuckDuckGo. Nothing was added to your list.", Tone.ERROR, autoDismiss = false),
                 )
             }
+            else -> Unit
         }
     }
 }
