@@ -4,6 +4,9 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.Locale
 
 sealed class CreateResult {
     data class Success(val address: String) : CreateResult()
@@ -22,14 +25,32 @@ sealed class CheckResult {
     data object NetworkError : CheckResult()
 }
 
+/** Result of the phone-only DuckDuckGo sign-in flow (email passphrase -> access token). */
+sealed class AuthResult {
+    data object EmailSent : AuthResult()
+    data class Success(val token: String) : AuthResult()
+    data object InvalidUsername : AuthResult()
+    data object InvalidPassphrase : AuthResult()
+    data object ExtraVerification : AuthResult()
+    data object RateLimited : AuthResult()
+    data class HttpError(val code: Int) : AuthResult()
+    data object NetworkError : AuthResult()
+    data object Unexpected : AuthResult()
+}
+
+data class LoginInput(val username: String, val passphrase: String)
+
 /**
  * Direct calls to the same internal endpoint DuckDuckGo's own clients use:
  * POST https://quack.duckduckgo.com/api/email/addresses  (Authorization: Bearer <token>)
  * The caller's own token is the only credential; nothing is proxied or shared.
  */
 object DuckApi {
-    private const val BASE = "https://quack.duckduckgo.com/api/email/addresses"
-    private const val USER_AGENT = "DuckMail/1.0 (Android)"
+    private const val AUTH_BASE = "https://quack.duckduckgo.com/api/auth"
+    private const val EMAIL_BASE = "https://quack.duckduckgo.com/api/email"
+    private const val BASE = "$EMAIL_BASE/addresses"
+    private const val DASHBOARD = "$EMAIL_BASE/dashboard"
+    private const val USER_AGENT = "DuckMail/1.1 (Android)"
     private const val TIMEOUT_MS = 15_000
 
     fun normalizeToken(raw: String): String {
@@ -38,6 +59,169 @@ object DuckApi {
             trimmed.substring(7).trim()
         } else {
             trimmed
+        }
+    }
+
+    // ------------------------------------------------------------ phone sign-in
+
+    /** "Name@duck.com " -> "name" (the personal Duck Address username). */
+    fun normalizeDuckUsername(raw: String): String {
+        var s = raw.trim().lowercase(Locale.ROOT)
+        if (s.startsWith("mailto:")) s = s.removePrefix("mailto:").substringBefore('?')
+        if (s.endsWith("@duck.com")) s = s.dropLast("@duck.com".length)
+        return s.trim()
+    }
+
+    fun isValidDuckUsername(u: String): Boolean = u.matches(Regex("^[a-z0-9]{3,30}$"))
+
+    /** Accepts "word-word-word-word", "word word word word", or a pasted sign-in link. */
+    fun parseLoginInput(raw: String, fallbackUser: String): LoginInput? {
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        var user = fallbackUser
+        var otpPart = s
+        val otpMatch = Regex("[?&]otp=([^&#\\s]+)").find(s)
+        if (otpMatch != null) {
+            val userMatch = Regex("[?&]user=([^&#\\s]+)").find(s)
+            if (userMatch != null) {
+                val fromLink = normalizeDuckUsername(decode(userMatch.groupValues[1]))
+                if (isValidDuckUsername(fromLink)) user = fromLink
+            }
+            otpPart = decode(otpMatch.groupValues[1])
+        } else if (s.startsWith("http://", true) || s.startsWith("https://", true) ||
+            s.contains("duckduckgo.com/")
+        ) {
+            return null
+        }
+        val passphrase = normalizePassphrase(otpPart) ?: return null
+        if (!isValidDuckUsername(user)) return null
+        return LoginInput(user, passphrase)
+    }
+
+    private fun normalizePassphrase(raw: String): String? {
+        var s = raw.trim().lowercase(Locale.ROOT)
+        s = s.trim { it == '"' || it == '\'' || it == '“' || it == '”' }
+        s = s.replace(Regex("[\\s\\u00A0]+"), "-")
+        s = s.replace(Regex("-+"), "-").trim('-')
+        if (s.isEmpty() || s.length > 128) return null
+        if (!s.matches(Regex("^[a-z0-9'-]+$"))) return null
+        return s
+    }
+
+    private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+
+    private fun decode(v: String): String = runCatching { URLDecoder.decode(v, "UTF-8") }.getOrDefault(v)
+
+    /**
+     * Asks DuckDuckGo to email a one-time passphrase to the inbox behind [username]@duck.com.
+     * Same call the official web app makes from duckduckgo.com/email/login.
+     */
+    fun requestLoginEmail(username: String): AuthResult {
+        val u = normalizeDuckUsername(username)
+        if (!isValidDuckUsername(u)) return AuthResult.InvalidUsername
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$AUTH_BASE/loginlink?user=${encode(u)}").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
+            val code = conn.responseCode
+            val body = readBody(conn, code)
+            when {
+                code in 200..299 -> AuthResult.EmailSent
+                code == 400 || code == 404 -> AuthResult.InvalidUsername
+                code == 401 -> AuthResult.ExtraVerification
+                code == 429 -> AuthResult.RateLimited
+                body.contains("unrecognized_username", ignoreCase = true) ||
+                    body.contains("invalid_username", ignoreCase = true) -> AuthResult.InvalidUsername
+                else -> AuthResult.HttpError(code)
+            }
+        } catch (e: IOException) {
+            AuthResult.NetworkError
+        } catch (e: Exception) {
+            AuthResult.Unexpected
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    /**
+     * Exchanges the emailed one-time passphrase for a login token, then reads the Email
+     * Protection access token from the dashboard. Nothing is created or changed remotely.
+     */
+    fun loginWithPassphrase(username: String, passphrase: String): AuthResult {
+        val u = normalizeDuckUsername(username)
+        if (!isValidDuckUsername(u)) return AuthResult.InvalidUsername
+        val otp = normalizePassphrase(passphrase) ?: return AuthResult.InvalidPassphrase
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$AUTH_BASE/login?otp=${encode(otp)}&user=${encode(u)}").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
+            val code = conn.responseCode
+            val body = readBody(conn, code)
+            when {
+                code in 200..299 -> {
+                    val otToken = runCatching { JSONObject(body).optString("token", "") }.getOrDefault("")
+                    if (otToken.isBlank()) AuthResult.Unexpected else fetchAccessToken(otToken)
+                }
+                code == 400 -> AuthResult.InvalidPassphrase
+                code == 401 -> AuthResult.ExtraVerification
+                code == 429 -> AuthResult.RateLimited
+                else -> AuthResult.HttpError(code)
+            }
+        } catch (e: IOException) {
+            AuthResult.NetworkError
+        } catch (e: Exception) {
+            AuthResult.Unexpected
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun fetchAccessToken(loginToken: String): AuthResult {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(DASHBOARD).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Authorization", "Bearer $loginToken")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
+            val code = conn.responseCode
+            val body = readBody(conn, code)
+            when {
+                code in 200..299 -> {
+                    val token = runCatching {
+                        JSONObject(body).optJSONObject("user")?.optString("access_token", "") ?: ""
+                    }.getOrDefault("")
+                    if (token.isBlank()) AuthResult.Unexpected else AuthResult.Success(token)
+                }
+                code == 401 || code == 403 -> AuthResult.ExtraVerification
+                code == 429 -> AuthResult.RateLimited
+                else -> AuthResult.HttpError(code)
+            }
+        } catch (e: IOException) {
+            AuthResult.NetworkError
+        } catch (e: Exception) {
+            AuthResult.Unexpected
+        } finally {
+            runCatching { conn?.disconnect() }
         }
     }
 

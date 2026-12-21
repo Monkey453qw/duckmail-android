@@ -78,6 +78,8 @@ class LaunchTest {
         dismissLatest()
         a.showSettings()
         dismissLatest()
+        a.showSignInDialog("janedoe")
+        dismissLatest()
         assertNotNull(a.window)
         dismissLatest()
     }

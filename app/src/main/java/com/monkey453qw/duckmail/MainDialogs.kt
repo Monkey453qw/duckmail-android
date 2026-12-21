@@ -251,6 +251,281 @@ internal fun MainActivity.showNoteDialog(entry: AliasEntry) {
     dlg = showPanel(dialogPanel(col))
 }
 
+// ------------------------------------------------------------------ sign in
+
+internal fun MainActivity.showSignInDialog(initialAddress: String = "") {
+    val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    var dlg: Dialog? = null
+    var username = DuckApi.normalizeDuckUsername(initialAddress)
+    lateinit var renderStep1: () -> Unit
+    lateinit var renderStep2: () -> Unit
+
+    fun swap(v: View) {
+        holder.removeAllViews()
+        holder.addView(v, LinearLayout.LayoutParams(MP, WC))
+        holder.requestLayout()
+    }
+
+    fun failText(view: TextView, message: String) {
+        view.setTextColor(palette.danger)
+        view.text = message
+        view.visibility = View.VISIBLE
+    }
+
+    renderStep1 = {
+        val p = palette
+        val col = dialogColumn()
+        col.addView(dTitle("Sign in with Duck Address"))
+        col.addView(
+            dBody(
+                "Enter your personal @duck.com address. DuckDuckGo will email a one-time passphrase " +
+                    "to the inbox it forwards to.",
+            ),
+            llp(MP, WC, top = 8),
+        )
+        val et = mkEditText(
+            "yourname@duck.com", p,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, tsp(14.5f),
+        )
+        et.setText(if (username.isNotEmpty()) "$username@duck.com" else "")
+        et.setSelection(et.text.length)
+        col.addView(field(et, 54, 14, 0), llp(MP, dpi(54), top = 12))
+        val msg = t("", 12f, p.danger).apply {
+            visibility = View.GONE
+            setLineSpacing(dpi(2).toFloat(), 1f)
+        }
+        col.addView(msg, llp(MP, WC, top = 6))
+
+        lateinit var send: NeuButton
+        send = NeuButton(
+            this, "Email me a passphrase", p, BtnStyle.PRIMARY, 54, 18f,
+            iconRes = R.drawable.ic_envelope, textScale = prefs.textScale,
+        ) {
+            val u = DuckApi.normalizeDuckUsername(et.text.toString())
+            if (!DuckApi.isValidDuckUsername(u)) {
+                failText(msg, "Enter your full personal Duck Address, like yourname@duck.com.")
+            } else {
+                username = u
+                msg.visibility = View.GONE
+                send.setLoading(true, "Sending…")
+                io.execute {
+                    val res = DuckApi.requestLoginEmail(u)
+                    main.post {
+                        if (isFinishing || isDestroyed || dlg?.isShowing != true) return@post
+                        when (res) {
+                            AuthResult.EmailSent -> renderStep2()
+                            AuthResult.InvalidUsername -> {
+                                send.setLoading(false)
+                                failText(
+                                    msg,
+                                    "DuckDuckGo doesn't recognize that Duck Address. Use your personal @duck.com " +
+                                        "address — not a private address generated for a website.",
+                                )
+                            }
+                            AuthResult.RateLimited -> {
+                                send.setLoading(false)
+                                failText(msg, "DuckDuckGo is rate-limiting right now. Wait a minute and try again.")
+                            }
+                            AuthResult.ExtraVerification -> {
+                                send.setLoading(false)
+                                failText(
+                                    msg,
+                                    "DuckDuckGo asked for extra verification. Try again in a few minutes, " +
+                                        "or paste a token manually.",
+                                )
+                            }
+                            AuthResult.NetworkError -> {
+                                send.setLoading(false)
+                                failText(msg, "Network error — check your connection and try again.")
+                            }
+                            is AuthResult.HttpError -> {
+                                send.setLoading(false)
+                                failText(msg, "DuckDuckGo returned HTTP ${res.code}. Try again in a moment.")
+                            }
+                            else -> {
+                                send.setLoading(false)
+                                failText(msg, "Unexpected response from DuckDuckGo. Try again.")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        col.addView(send, llp(MP, dpi(54), top = 6))
+
+        col.addView(
+            t(
+                "No personal @duck.com address yet? Create one free in the DuckDuckGo Browser app: " +
+                    "menu → Settings → Email Protection.",
+                12f, p.inkSecondary,
+            ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
+            llp(MP, WC, top = 12),
+        )
+        val ddg = NeuButton(
+            this, "Get DuckDuckGo Browser", p, BtnStyle.SECONDARY, 46, 14.5f,
+            iconRes = R.drawable.ic_shield, textScale = prefs.textScale,
+        ) { openDuckDuckGoForSignup() }
+        col.addView(ddg, llp(MP, dpi(46), top = 6))
+        val cancel = NeuButton(this, "Cancel", p, BtnStyle.GHOST, 42, 15f, textScale = prefs.textScale) {
+            dlg?.dismiss()
+        }
+        col.addView(cancel, llp(MP, dpi(42), top = 2))
+        col.addView(
+            t(
+                "Your passphrase goes only to quack.duckduckgo.com. Nothing is sent to any other service.",
+                11.5f, p.inkMuted,
+            ).apply {
+                setLineSpacing(dpi(2).toFloat(), 1f)
+                gravity = Gravity.CENTER
+            },
+            llp(MP, WC, top = 4),
+        )
+        swap(col)
+    }
+
+    renderStep2 = {
+        val p = palette
+        val col = dialogColumn()
+        col.addView(dTitle("Check your email"))
+        col.addView(
+            dBody(
+                "DuckDuckGo emailed a sign-in message to the inbox that forwards to $username@duck.com. " +
+                    "Paste the one-time passphrase (four words) or the whole sign-in link from that email.",
+            ),
+            llp(MP, WC, top = 8),
+        )
+        val et = mkEditText(
+            "word-word-word-word or paste the link", p,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, tsp(14f),
+        )
+        col.addView(field(et, 54, 14, 0), llp(MP, dpi(54), top = 12))
+        val msg = t("", 12f, p.danger).apply {
+            visibility = View.GONE
+            setLineSpacing(dpi(2).toFloat(), 1f)
+        }
+        col.addView(msg, llp(MP, WC, top = 6))
+
+        lateinit var signIn: NeuButton
+        signIn = NeuButton(
+            this, "Sign in", p, BtnStyle.PRIMARY, 54, 18f,
+            iconRes = R.drawable.ic_shield, textScale = prefs.textScale,
+        ) {
+            val input = DuckApi.parseLoginInput(et.text.toString(), username)
+            if (input == null) {
+                failText(
+                    msg,
+                    "Paste the passphrase from the email (like four-words-like-this) or the full sign-in link.",
+                )
+            } else {
+                username = input.username
+                msg.visibility = View.GONE
+                signIn.setLoading(true, "Signing in…")
+                io.execute {
+                    val res = DuckApi.loginWithPassphrase(input.username, input.passphrase)
+                    main.post {
+                        if (isFinishing || isDestroyed || dlg?.isShowing != true) return@post
+                        when (res) {
+                            is AuthResult.Success -> {
+                                dlg?.dismiss()
+                                saveTokenAndCheck(res.token)
+                            }
+                            AuthResult.InvalidPassphrase -> {
+                                signIn.setLoading(false)
+                                failText(
+                                    msg,
+                                    "That passphrase didn't match or has expired. Check the newest email " +
+                                        "from DuckDuckGo, or resend it.",
+                                )
+                            }
+                            AuthResult.InvalidUsername -> {
+                                signIn.setLoading(false)
+                                failText(
+                                    msg,
+                                    "That Duck Address wasn't recognized. Go back and check your personal " +
+                                        "@duck.com address.",
+                                )
+                            }
+                            AuthResult.RateLimited -> {
+                                signIn.setLoading(false)
+                                failText(msg, "DuckDuckGo is rate-limiting right now. Wait a minute and try again.")
+                            }
+                            AuthResult.ExtraVerification -> {
+                                signIn.setLoading(false)
+                                failText(
+                                    msg,
+                                    "DuckDuckGo wants extra verification. Try again in a few minutes or on " +
+                                        "another connection, or paste a token manually.",
+                                )
+                            }
+                            AuthResult.NetworkError -> {
+                                signIn.setLoading(false)
+                                failText(msg, "Network error — check your connection and try again.")
+                            }
+                            is AuthResult.HttpError -> {
+                                signIn.setLoading(false)
+                                failText(msg, "DuckDuckGo returned HTTP ${res.code}. Try again in a moment.")
+                            }
+                            else -> {
+                                signIn.setLoading(false)
+                                failText(msg, "Unexpected response from DuckDuckGo. Try again.")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        col.addView(signIn, llp(MP, dpi(54), top = 6))
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val openMail = NeuButton(
+            this, "Open email app", p, BtnStyle.SECONDARY, 46, 14f, textScale = prefs.textScale,
+        ) { openEmailApp() }
+        lateinit var resend: NeuButton
+        resend = NeuButton(
+            this, "Resend email", p, BtnStyle.SECONDARY, 46, 14f, textScale = prefs.textScale,
+        ) {
+            msg.visibility = View.GONE
+            resend.setLoading(true, "Sending…")
+            io.execute {
+                val res = DuckApi.requestLoginEmail(username)
+                main.post {
+                    if (isFinishing || isDestroyed || dlg?.isShowing != true) return@post
+                    resend.setLoading(false)
+                    when (res) {
+                        AuthResult.EmailSent -> {
+                            msg.setTextColor(p.ok)
+                            msg.text = "Another sign-in email was sent. Check your inbox and spam folder."
+                            msg.visibility = View.VISIBLE
+                        }
+                        AuthResult.RateLimited -> failText(msg, "DuckDuckGo is rate-limiting right now. Wait a minute before resending.")
+                        AuthResult.NetworkError -> failText(msg, "Network error — check your connection and try again.")
+                        is AuthResult.HttpError -> failText(msg, "DuckDuckGo returned HTTP ${res.code}. Try again in a moment.")
+                        else -> failText(msg, "Couldn't resend the email right now. Try again in a moment.")
+                    }
+                }
+            }
+        }
+        row.addView(openMail, LinearLayout.LayoutParams(0, dpi(46), 1f))
+        row.addView(resend, LinearLayout.LayoutParams(0, dpi(46), 1f).apply { marginStart = dpi(8) })
+        col.addView(row, llp(MP, WC, top = 8))
+
+        val ghostRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val different = NeuButton(
+            this, "Different address", p, BtnStyle.GHOST, 42, 14f, textScale = prefs.textScale,
+        ) { renderStep1() }
+        val cancel = NeuButton(this, "Cancel", p, BtnStyle.GHOST, 42, 14f, textScale = prefs.textScale) {
+            dlg?.dismiss()
+        }
+        ghostRow.addView(different, LinearLayout.LayoutParams(0, dpi(42), 1f))
+        ghostRow.addView(cancel, LinearLayout.LayoutParams(0, dpi(42), 1f))
+        col.addView(ghostRow, llp(MP, WC, top = 2))
+        swap(col)
+    }
+
+    renderStep1()
+    dlg = showPanel(dialogPanel(holder))
+}
+
 // ------------------------------------------------------------------ token
 
 internal fun MainActivity.showRemoveTokenConfirm() {
@@ -289,20 +564,29 @@ internal fun MainActivity.showRemoveTokenConfirm() {
 internal fun MainActivity.showTokenDialog() {
     val p = palette
     val col = dialogColumn()
-    col.addView(dTitle(if (token == null) "Add token" else "DuckDuckGo token"))
+    var dlg: Dialog? = null
+    col.addView(dTitle(if (token == null) "Add token manually" else "DuckDuckGo token"))
     col.addView(
         dBody(
-            "Paste the Authorization header value from the Network tab (or just the part after Bearer). " +
-                "It is encrypted on this phone with Android Keystore.",
+            "Only needed if you already have a token from desktop browser developer tools " +
+                "(Network tab → POST to quack.duckduckgo.com/api/email/addresses → Authorization: Bearer eyJ…). " +
+                "On a phone you can skip this and sign in with your Duck Address.",
         ),
         llp(MP, WC, top = 8),
     )
+    val signIn = NeuButton(
+        this, "Sign in with Duck Address instead", p, BtnStyle.SECONDARY, 48, 15.5f,
+        iconRes = R.drawable.ic_envelope, textScale = prefs.textScale,
+    ) {
+        dlg?.dismiss()
+        main.post { showSignInDialog() }
+    }
+    col.addView(signIn, llp(MP, dpi(48), top = 12))
     val (fieldView, et) = tokenField("Bearer eyJ… or just the token", token ?: "")
-    col.addView(fieldView, llp(MP, dpi(54), top = 14))
+    col.addView(fieldView, llp(MP, dpi(54), top = 12))
     val err = t("", 12f, p.danger).apply { visibility = View.GONE }
     col.addView(err, llp(MP, WC, top = 6))
 
-    var dlg: Dialog? = null
     if (token != null) {
         val remove = NeuButton(
             this, "Remove token from this phone", p, BtnStyle.DANGER, 48, 16f,
@@ -357,8 +641,8 @@ internal fun MainActivity.showAboutDialog() {
         )
     }
     para(
-        "DuckMail creates private @duck.com addresses using your own DuckDuckGo Email Protection token. " +
-            "Everything — token, history and usage count — stays on this phone.",
+        "DuckMail creates private @duck.com addresses using your own DuckDuckGo Email Protection account. " +
+            "Everything — token, history and usage count — stays on this phone. Sign-in talks only to DuckDuckGo over HTTPS.",
         top = 12,
     )
     para("How creating works", top = 14, face = sansBold, color = p.ink, size = 14f)
@@ -373,11 +657,19 @@ internal fun MainActivity.showAboutDialog() {
     )
     para("Getting your token", top = 14, face = sansBold, color = p.ink, size = 14f)
     para(
-        "1. Sign in at duckduckgo.com/email on a computer (Email Protection must be active).\n" +
-            "2. Open DevTools (F12) → Network.\n" +
-            "3. Click “Generate Private Duck Address”.\n" +
-            "4. Open the POST request to quack.duckduckgo.com/api/email/addresses.\n" +
-            "5. Copy the Authorization header value (Bearer eyJ…).",
+        "Phone (no computer needed):\n" +
+            "1. On the setup card, tap Sign in with Duck Address and enter your personal @duck.com address.\n" +
+            "2. Open the sign-in email from DuckDuckGo and paste its one-time passphrase (or the whole link) into DuckMail.\n" +
+            "3. DuckMail exchanges it for your access token and stores it encrypted on this phone.\n" +
+            "No personal @duck.com address yet? Create one free in the DuckDuckGo Browser app: menu → Settings → Email Protection.",
+    )
+    para(
+        "Computer (alternative):\n" +
+            "1. Sign in at duckduckgo.com/email and open DevTools (F12) → Network.\n" +
+            "2. Click “Generate Private Duck Address”.\n" +
+            "3. Open the POST request to quack.duckduckgo.com/api/email/addresses.\n" +
+            "4. Copy the Authorization header value (Bearer eyJ…) and paste it via Paste token manually.",
+        top = 8,
     )
     para("Privacy & security", top = 14, face = sansBold, color = p.ink, size = 14f)
     para(
@@ -386,7 +678,7 @@ internal fun MainActivity.showAboutDialog() {
             "quack.duckduckgo.com over HTTPS.",
     )
     para(
-        "DuckMail 1.0.1 · Not affiliated with DuckDuckGo. quack.duckduckgo.com is an internal endpoint " +
+        "DuckMail 1.1.0 · Not affiliated with DuckDuckGo. quack.duckduckgo.com is an internal endpoint " +
             "and may change or rate-limit without notice.",
         top = 14, color = p.inkMuted, size = 11.5f,
     )
@@ -609,7 +901,7 @@ internal fun MainActivity.showSettings() {
     bodyAdd(changeBtn, top = 8, height = dpi(48))
     bodyAdd(
         t(
-            "DuckMail 1.0.1 · Local-only history. No telemetry, no logs. Not affiliated with DuckDuckGo.",
+            "DuckMail 1.1.0 · Local-only history. No telemetry, no logs. Not affiliated with DuckDuckGo.",
             11.5f, p.inkMuted,
         ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
         top = 12,

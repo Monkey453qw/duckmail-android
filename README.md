@@ -13,6 +13,10 @@ created. Clearing history empties the list on this phone only — nothing remote
   it is stored encrypted with Android Keystore and never logged or committed).
 - Neumorphic UI with light/dark theme, high contrast, text scaling, and reduced motion.
 
+- **No computer needed**: sign in inside DuckMail with your personal `@duck.com` address;
+  DuckDuckGo emails a one-time passphrase and DuckMail gets its own token directly. (Manual
+  token paste is still available for people who already have one from desktop DevTools.)
+
 ## Download
 
 Builds are produced by GitHub Actions and attached to the rolling `latest` release:
@@ -22,23 +26,53 @@ Builds are produced by GitHub Actions and attached to the rolling `latest` relea
 On your phone, open the link in a browser and allow installing unknown apps for that
 browser when prompted. Updates install over the old version (same signing key).
 
-## Getting your DuckDuckGo token
+## Creating your account and signing in (phone only)
 
-1. Have an active Email Protection account (sign up at `duckduckgo.com/email` and verify
-   your real email).
-2. On a computer, sign in at `duckduckgo.com/email` and open DevTools (`F12`) → **Network**.
-3. Click **"Generate Private Duck Address"** (this creates one address on your account).
-4. Find the `POST` request to `quack.duckduckgo.com/api/email/addresses`.
-5. Copy its `Authorization` header value (`Bearer eyJ…`) — or just the part after `Bearer`.
+DuckMail does not need a computer. It needs a free DuckDuckGo Email Protection account.
 
-Treat the token like a password. If the app starts saying the token was rejected (401),
-repeat these steps for a fresh token. Phone browsers don't have a Network tab, so use a
-computer.
+**1. Get a personal `@duck.com` address (once):**
+
+1. Install the **DuckDuckGo Browser** app on your Android phone
+   (`com.duckduckgo.mobile.android`).
+2. Open it → menu → **Settings** → **Email Protection** → **Get Started**.
+3. Pick your personal `@duck.com` address, enter the real email inbox you want mail
+   forwarded to, and tap the verification link DuckDuckGo emails you.
+4. Remember your personal address (like `yourname@duck.com`). Private addresses that
+   DuckMail creates later are different, random addresses — don't sign in with those.
+
+**2. Sign in inside DuckMail:**
+
+1. On DuckMail's setup card, tap **Sign in with Duck Address**.
+2. Enter your personal `@duck.com` address.
+3. DuckDuckGo emails you a sign-in message. Open it in your email app and copy either
+   the **one-time passphrase** (four words) or the whole **sign-in link**.
+4. Paste it into DuckMail and tap **Sign in**. DuckMail exchanges it for your access token
+   over HTTPS, stores it encrypted with Android Keystore, and verifies it without creating
+   an address.
+
+That's it — no DevTools needed.
+
+### Alternative: paste a token manually
+
+If you already have a token from a computer (or prefer to use one):
+
+1. On the computer, sign in at `duckduckgo.com/email` and open DevTools (`F12`) → **Network**.
+2. Click **"Generate Private Duck Address"**.
+3. Find the `POST` request to `quack.duckduckgo.com/api/email/addresses`.
+4. Copy its `Authorization` header value (`Bearer eyJ…`) — or just the part after `Bearer`.
+5. In DuckMail tap **Paste token manually** and paste it.
+
+Treat the token like a password. If DuckDuckGo ever rejects it (401), sign in again with
+your Duck Address to get a fresh token.
 
 ## Using DuckMail
 
-- **Add token** on first launch: paste the value (with or without `Bearer `). The app
-  verifies it without creating an address.
+- **Add token** on first launch: tap **Sign in with Duck Address** and enter the one-time
+  passphrase from DuckDuckGo's email (or **Paste token manually** with a value from
+  DevTools, with or without `Bearer `). Sign-in uses DuckDuckGo's own endpoints
+  `api/auth/loginlink`, `api/auth/login`, and `api/email/dashboard` directly from the
+  phone; no third-party service is involved. The token is verified without creating an
+  address.
 - **Today's usage card**: shows `used / self-cap · left`, a progress bar, a warning when
   ≤ 5 remain, and locks for the day if DuckDuckGo reports its 30/day limit.
 - **Create new @duck.com address**: DuckDuckGo generates a random address (custom prefixes
@@ -53,15 +87,18 @@ computer.
   count, and offers Undo for a few seconds. Addresses stay active at DuckDuckGo.
 - **Settings** (⋯ menu): theme, high contrast, text size, confirmation prompts,
   auto-copy, clipboard timer, daily self-cap, single-delete confirmation, clear history,
-  change/remove token.
+  change/remove token (sign in with Duck Address or paste manually).
+- **Phone-only sign-in**: "Sign in with Duck Address" emails a one-time passphrase and
+  exchanges it for the token directly with DuckDuckGo; no computer or third-party site.
 - **Per-token storage**: history and daily usage are namespaced by a hash of the token, so
   different accounts/tokens on the same phone never mix.
 
 ## What the app does *not* do
 
-- No account signup and no custom prefix selection (the API has no signup endpoint; the
-  prefix is random; a custom username is only chosen once at
-  `duckduckgo.com/email/choose-address`).
+- No account signup inside DuckMail (sign up for free in the DuckDuckGo Browser app:
+  Settings → Email Protection) and no custom prefix selection for new private addresses
+  (the API has no signup endpoint; each private prefix is random; a custom personal
+  username is only chosen once at signup).
 - No remote deletion (the source has no delete endpoint; only pause/resume on the website).
 - No auto-retries on create (each POST would burn a new address).
 - No telemetry, no token logging, no cloud backup (`allowBackup=false`, backup rules exclude

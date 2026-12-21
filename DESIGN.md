@@ -1,6 +1,6 @@
 # DuckMail — Design Specification
 
-Status: **implemented — v1.0.1 in this repository** (single-activity neumorphic UI per the
+Status: **implemented — v1.1.0 in this repository** (single-activity neumorphic UI per the
 approved prototype; see section 4A for the additional agreed behaviours).
 Source of API facts: DuckDuckGo Android tag `5.308.0`
 (`https://github.com/duckduckgo/Android/archive/refs/tags/5.308.0.zip`).
@@ -54,7 +54,7 @@ like a password; if the app starts returning 401, repeat for a fresh token.
 |---|---|
 | Name | **DuckMail** |
 | Package | `com.monkey453qw.duckmail` |
-| Version | `1.0.1` (versionCode 2) |
+| Version | `1.1.0` (versionCode 3) |
 | minSdk | **31 (Android 12)** |
 | target / compile SDK | 34 |
 | ABI | none — pure Kotlin, no native `.so` → runs on **arm64-v8a** and all others |
@@ -125,8 +125,29 @@ agreed neumorphic prototype and these additions:
     `pool.<id>.limitDay = today` (per-token lock until next local midnight) and shows an
     error banner; the usage card offers "Try anyway" (single manual attempt) while the
     local count is below 30. No automatic retries ever.
-  - Token check after saving a token is a non-destructive `GET addresses?address=…`:
-    401/403 → rejected banner with "Change token"; other responses → saved/connected.
+- **Phone-only sign-in (v1.1.0)**: the setup card leads with **Sign in with Duck Address**
+  and offers **Paste token manually** as an alternative for desktop DevTools users.
+  Sign-in talks only to DuckDuckGo (`quack.duckduckgo.com`), no third-party service:
+  - Step 1: user enters their personal `@duck.com` address (not a generated private one).
+    DuckMail normalizes it to the 3–30 lowercase alphanumeric username and calls
+    `GET /api/auth/loginlink?user=<username>` to have DuckDuckGo email a one-time passphrase.
+  - Step 2: user pastes either the four-word passphrase (spaces/hyphens/quotes accepted)
+    or the whole sign-in link (`.../email/login?otp=...&user=...`, parser extracts both).
+    DuckMail calls `GET /api/auth/login?otp=<otp>&user=<username>`, reads `token`, then calls
+    `GET /api/email/dashboard` with `Authorization: Bearer <login token>` and reads
+    `user.access_token` — the same access token the web app uses for `POST /addresses`.
+  - The resulting token goes through the same encrypted save + non-destructive check path.
+  - Errors are shown inline in the dialog: unrecognized Duck Address, invalid/expired
+    passphrase, extra verification/challenge required, rate limited, network, HTTP code.
+  - A "Get DuckDuckGo Browser" button launches the DuckDuckGo Browser app if installed
+    (`com.duckduckgo.mobile.android`), else its Play Store page, so the user can create a
+    personal Duck Address on the phone (Settings → Email Protection). "Open email app" and
+    "Resend email" help with the passphrase step.
+  - No signup endpoint is called by DuckMail itself; account creation stays in DuckDuckGo's
+    own app/website.
+
+- **Token check after saving a token** is a non-destructive `GET addresses?address=…`:
+  401/403 → rejected banner with "Change token"; other responses → saved/connected.
 - **Per-token pools**: `poolId = first 16 hex chars of SHA-256(normalized token)`. Keys
   `pool.<poolId>.addresses`, `pool.<poolId>.usage`, `pool.<poolId>.limitDay` in
   `SharedPreferences("duckmail_pools")`. Clear history clears only `.addresses` (keeps

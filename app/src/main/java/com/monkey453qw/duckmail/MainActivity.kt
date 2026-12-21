@@ -3,8 +3,10 @@ package com.monkey453qw.duckmail
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -318,62 +320,53 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, WC, 1f).apply { marginStart = dpi(10) },
         )
         col.addView(head)
+        val body = t(
+            "Sign in with your personal @duck.com address. DuckDuckGo emails you a one-time " +
+                "passphrase, and DuckMail trades it for an access token stored encrypted on this phone. " +
+                "No computer or developer tools needed.",
+            13f, p.inkSecondary,
+        ).apply { setLineSpacing(dpi(2).toFloat(), 1f) }
+        col.addView(body, llp(MP, WC, top = 8))
+
+        val signIn = NeuButton(
+            this, "Sign in with Duck Address", p, BtnStyle.PRIMARY, 54, 18f,
+            iconRes = R.drawable.ic_envelope, textScale = prefs.textScale,
+        ) { showSignInDialog() }
+        col.addView(signIn, llp(MP, dpi(54), top = 16))
+
+        val manual = NeuButton(
+            this, "Paste token manually", p, BtnStyle.SECONDARY, 48, 16f,
+            textScale = prefs.textScale,
+        ) { showTokenDialog() }
+        col.addView(manual, llp(MP, dpi(48), top = 8))
+
+        val noAddr = t(
+            "No personal @duck.com address yet?",
+            13f, p.ink, sansMedium,
+        )
+        col.addView(noAddr, llp(MP, WC, top = 18))
         col.addView(
             t(
-                "DuckMail creates private @duck.com addresses with your own free Email Protection token. " +
-                    "The token stays encrypted on this phone and is never shared.",
-                13f, p.inkSecondary,
-            ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
-            llp(MP, WC, top = 8),
+                "Create one free in the DuckDuckGo Browser app on this phone: menu → Settings → " +
+                    "Email Protection → Get Started. Choose your personal @duck.com address and verify " +
+                    "your real email. Then come back here and sign in.",
+                12.5f, p.inkSecondary,
+            ).apply { setLineSpacing(dpi(3).toFloat(), 1f) },
+            llp(MP, WC, top = 4),
         )
-        val steps = t(
-            "1. On a computer, sign in at duckduckgo.com/email (Email Protection must be active).\n" +
-                "2. Open DevTools (F12) → Network tab.\n" +
-                "3. Click “Generate Private Duck Address”.\n" +
-                "4. Open the POST request to quack.duckduckgo.com/api/email/addresses.\n" +
-                "5. Copy the Authorization header value (starts with Bearer eyJ…).",
-            12.5f, p.inkSecondary,
-        ).apply { setLineSpacing(dpi(4).toFloat(), 1f) }
-        col.addView(steps, llp(MP, WC, top = 12))
-
-        col.addView(t("Authorization token", 12f, p.inkSecondary, sansMedium), llp(MP, WC, top = 16, bottom = 6))
-        val (fieldView, et) = tokenField("Bearer eyJ… or just the token")
-        col.addView(fieldView, llp(MP, dpi(54)))
-        val err = t("", 12f, p.danger).apply { visibility = View.GONE }
-        col.addView(err, llp(MP, WC, top = 6))
-
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val paste = NeuButton(this, "Paste", p, BtnStyle.SECONDARY, 54, 18f, textScale = prefs.textScale) {
-            val cm = getSystemService(ClipboardManager::class.java)
-            val txt = cm?.primaryClip?.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)?.coerceToText(this)?.toString()
-            if (!txt.isNullOrBlank()) {
-                et.setText(DuckApi.normalizeToken(txt))
-                et.setSelection(et.text.length)
-                err.visibility = View.GONE
-            } else {
-                err.text = "Clipboard is empty."
-                err.visibility = View.VISIBLE
-            }
-        }
-        val save = NeuButton(
-            this, "Save token", p, BtnStyle.PRIMARY, 54, 18f,
+        val ddg = NeuButton(
+            this, "Get DuckDuckGo Browser", p, BtnStyle.GHOST, 44, 15f,
             iconRes = R.drawable.ic_shield, textScale = prefs.textScale,
-        ) {
-            val tok = DuckApi.normalizeToken(et.text.toString())
-            if (tok.length < 10 || tok.any { it.isWhitespace() }) {
-                err.text = "That doesn't look like a token. Paste the full Authorization value."
-                err.visibility = View.VISIBLE
-            } else {
-                saveTokenAndCheck(tok)
-            }
-        }
-        btnRow.addView(paste, LinearLayout.LayoutParams(dpi(100), dpi(54)))
-        btnRow.addView(save, LinearLayout.LayoutParams(0, dpi(54), 1f).apply { marginStart = dpi(8) })
-        col.addView(btnRow, llp(MP, WC, top = 14))
+        ) { openDuckDuckGoForSignup() }
+        col.addView(ddg, llp(MP, dpi(44), top = 6))
+
         col.addView(
-            t("Your history is stored only on this phone. Clearing it never deletes addresses at DuckDuckGo.", 11.5f, p.inkMuted),
-            llp(MP, WC, top = 12),
+            t(
+                "Paste token manually is only for people who already have a token from desktop browser " +
+                    "developer tools. Your token and history stay on this phone.",
+                11.5f, p.inkMuted,
+            ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
+            llp(MP, WC, top = 10),
         )
         return card
     }
@@ -833,6 +826,37 @@ class MainActivity : Activity() {
         entries[idx] = entries[idx].copy(note = raw.trim().take(80))
         store.saveEntries(pid, entries)
         render()
+    }
+
+    // ------------------------------------------------------------ external apps
+
+    internal fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { Toast.makeText(this, "No browser available to open $url", Toast.LENGTH_LONG).show() }
+    }
+
+    internal fun openDuckDuckGoForSignup() {
+        val launch = packageManager.getLaunchIntentForPackage("com.duckduckgo.mobile.android")
+        if (launch != null) {
+            val opened = runCatching { startActivity(launch) }.isSuccess
+            if (opened) {
+                Toast.makeText(
+                    this,
+                    "In DuckDuckGo: menu → Settings → Email Protection",
+                    Toast.LENGTH_LONG,
+                ).show()
+                return
+            }
+        }
+        openUrl("https://play.google.com/store/apps/details?id=com.duckduckgo.mobile.android")
+    }
+
+    internal fun openEmailApp() {
+        val intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_EMAIL)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, "No email app found — copy the passphrase from your email.", Toast.LENGTH_LONG).show()
+        }
     }
 
     internal fun saveTokenAndCheck(tok: String) {
