@@ -47,8 +47,15 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
-    // Intentionally empty: framework APIs only, plus the Kotlin standard library.
+    // The app itself uses framework APIs only (plus the Kotlin standard library).
+    // Robolectric is test-only and is not packaged into the APK.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.12.2")
 }

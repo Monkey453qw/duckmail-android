@@ -39,6 +39,9 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Run launch smoke test
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
       - name: Build release APK
         run: gradle assembleRelease --no-daemon --stacktrace
 
