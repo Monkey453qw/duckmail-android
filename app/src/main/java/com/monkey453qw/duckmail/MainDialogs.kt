@@ -390,7 +390,8 @@ internal fun MainActivity.showSignInDialog(initialAddress: String = "") {
         col.addView(
             dBody(
                 "DuckDuckGo emailed a sign-in message to the inbox that forwards to $username@duck.com. " +
-                    "Paste the one-time passphrase (four words) or the whole sign-in link from that email.",
+                    "Paste the one-time passphrase (four words) or the whole sign-in link from that email. " +
+                    "Didn't get it? Check that the Duck Address is right, look in spam, or resend it below.",
             ),
             llp(MP, WC, top = 8),
         )
@@ -433,8 +434,8 @@ internal fun MainActivity.showSignInDialog(initialAddress: String = "") {
                                 signIn.setLoading(false)
                                 failText(
                                     msg,
-                                    "That passphrase didn't match or has expired. Check the newest email " +
-                                        "from DuckDuckGo, or resend it.",
+                                    "DuckDuckGo didn't accept that passphrase, or the Duck Address doesn't exist. " +
+                                        "Check the address and use the newest email (passphrases expire), or resend it.",
                                 )
                             }
                             AuthResult.InvalidUsername -> {

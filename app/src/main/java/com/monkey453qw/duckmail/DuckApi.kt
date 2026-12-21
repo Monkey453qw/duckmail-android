@@ -51,7 +51,12 @@ object DuckApi {
     private const val BASE = "$EMAIL_BASE/addresses"
     private const val DASHBOARD = "$EMAIL_BASE/dashboard"
     private const val USER_AGENT = "DuckMail/1.1 (Android)"
+    // DuckDuckGo's sign-in endpoints are the ones its web app calls from a browser;
+    // a plain browser UA keeps their anomaly check from treating sign-in as a bot.
+    private const val AUTH_USER_AGENT =
+        "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
     private const val TIMEOUT_MS = 15_000
+    private val ANOMALY_RE = Regex("challenge|captcha|anomaly", RegexOption.IGNORE_CASE)
 
     fun normalizeToken(raw: String): String {
         val trimmed = raw.trim()
@@ -128,14 +133,14 @@ object DuckApi {
                 instanceFollowRedirects = false
                 useCaches = false
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("User-Agent", AUTH_USER_AGENT)
             }
             val code = conn.responseCode
             val body = readBody(conn, code)
             when {
                 code in 200..299 -> AuthResult.EmailSent
                 code == 400 || code == 404 -> AuthResult.InvalidUsername
-                code == 401 -> AuthResult.ExtraVerification
+                code == 401 -> if (ANOMALY_RE.containsMatchIn(body)) AuthResult.ExtraVerification else AuthResult.InvalidUsername
                 code == 429 -> AuthResult.RateLimited
                 body.contains("unrecognized_username", ignoreCase = true) ||
                     body.contains("invalid_username", ignoreCase = true) -> AuthResult.InvalidUsername
@@ -167,7 +172,7 @@ object DuckApi {
                 instanceFollowRedirects = false
                 useCaches = false
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("User-Agent", AUTH_USER_AGENT)
             }
             val code = conn.responseCode
             val body = readBody(conn, code)
@@ -177,7 +182,9 @@ object DuckApi {
                     if (otToken.isBlank()) AuthResult.Unexpected else fetchAccessToken(otToken)
                 }
                 code == 400 -> AuthResult.InvalidPassphrase
-                code == 401 -> AuthResult.ExtraVerification
+                // Invalid/expired passphrases come back as 401 {"error":"invalid_login_credentials"}.
+                // A 401 carrying a captcha/anomaly challenge is DuckDuckGo's extra-verification flow.
+                code == 401 -> if (ANOMALY_RE.containsMatchIn(body)) AuthResult.ExtraVerification else AuthResult.InvalidPassphrase
                 code == 429 -> AuthResult.RateLimited
                 else -> AuthResult.HttpError(code)
             }
@@ -201,7 +208,7 @@ object DuckApi {
                 useCaches = false
                 setRequestProperty("Authorization", "Bearer $loginToken")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("User-Agent", AUTH_USER_AGENT)
             }
             val code = conn.responseCode
             val body = readBody(conn, code)
@@ -212,7 +219,8 @@ object DuckApi {
                     }.getOrDefault("")
                     if (token.isBlank()) AuthResult.Unexpected else AuthResult.Success(token)
                 }
-                code == 401 || code == 403 -> AuthResult.ExtraVerification
+                code == 401 && ANOMALY_RE.containsMatchIn(body) -> AuthResult.ExtraVerification
+                code == 403 -> AuthResult.ExtraVerification
                 code == 429 -> AuthResult.RateLimited
                 else -> AuthResult.HttpError(code)
             }
