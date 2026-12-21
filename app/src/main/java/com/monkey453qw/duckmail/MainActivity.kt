@@ -918,18 +918,19 @@ class MainActivity : Activity() {
 
     internal fun onCreated(tokUsed: String, pidUsed: String, res: CreateResult) {
         inFlight = false
-        if (token != tokUsed || poolId != pidUsed) {
-            render()
-            return
-        }
-        when (res) {
-            is CreateResult.Success -> {
-                val entry = AliasEntry(UUID.randomUUID().toString(), res.address, "", System.currentTimeMillis(), 0, false)
-                entries.add(0, entry)
+        val poolMatches = token == tokUsed && poolId == pidUsed
+        if (res is CreateResult.Success) {
+            // Record the address even if the user switched or removed the token mid-flight:
+            // the creation already consumed one of DuckDuckGo's daily slots.
+            val entry = AliasEntry(UUID.randomUUID().toString(), res.address, "", System.currentTimeMillis(), 0, false)
+            val list = if (poolMatches) entries else store.loadEntries(pidUsed)
+            list.add(0, entry)
+            store.saveEntries(pidUsed, list)
+            store.addUsage(pidUsed)
+            store.clearServerLimit(pidUsed)
+            if (poolMatches) {
+                entries = list
                 if (prefs.autoCopy) copyToClipboard(res.address)
-                store.saveEntries(pidUsed, entries)
-                store.addUsage(pidUsed)
-                store.clearServerLimit(pidUsed)
                 searchQuery = ""
                 val msg = if (prefs.autoCopy) {
                     "New address created and copied: ${res.address}"
@@ -938,7 +939,21 @@ class MainActivity : Activity() {
                 }
                 showBanner(Banner(msg, Tone.OK))
                 render(scrollToHeader = true)
+            } else {
+                showBannerAndRender(
+                    Banner(
+                        "An address created with the previous token was saved to that token's history: ${res.address}",
+                        Tone.INFO,
+                    ),
+                )
             }
+            return
+        }
+        if (!poolMatches) {
+            render()
+            return
+        }
+        when (res) {
             CreateResult.TokenRejected -> {
                 showBannerAndRender(
                     Banner(

@@ -490,6 +490,12 @@ internal fun MainActivity.showSettings() {
         },
         top = 10,
     )
+    bodyAdd(
+        switchRow("Reduce motion", "Skip switch animations", prefs.reducedMotion) { checked ->
+            prefs.reducedMotion = checked
+        },
+        top = 6,
+    )
     bodyAdd(t("Text size", 14.5f, p.ink, sansMedium), top = 12)
     val sizes = listOf(0.9f, 1.0f, 1.2f)
     val sizeLabels = listOf("Compact", "Default", "Large")
