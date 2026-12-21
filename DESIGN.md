@@ -1,6 +1,7 @@
 # DuckMail — Design Specification
 
-Status: **design approved for discussion; implementation not started.**
+Status: **implemented — v1.0.0 in this repository** (single-activity neumorphic UI per the
+approved prototype; see section 4A for the additional agreed behaviours).
 Source of API facts: DuckDuckGo Android tag `5.308.0`
 (`https://github.com/duckduckgo/Android/archive/refs/tags/5.308.0.zip`).
 
@@ -97,7 +98,62 @@ Shown automatically on first launch, and reachable from the ⚙ icon.
 - Rotation-safe (`configChanges` for orientation/screenSize, no lost in-flight
   request state).
 
-## 5. Storage & security
+## 4A. Implemented v1.0.0 behaviour (per final prototype + agreements)
+
+The sections above describe the original minimal plan. The shipped app implements the
+agreed neumorphic prototype and these additions:
+
+- **Screens**: `MainActivity` (single activity, all views built in code) hosts the top bar
+  (brand → About, theme toggle, ⋯ menu), the setup panel (when no token is saved), the
+  daily usage card, the create button, banners, search, and the address list. Dialogs are
+  custom `Dialog` panels: create confirmation, self-cap, token add/change/remove, remove one,
+  clear history, note editor, About, and Settings.
+- **Create is random**: each POST lets DuckDuckGo generate the address; no custom prefix
+  (custom username exists only once at signup on `duckduckgo.com/email/choose-address`).
+- **Confirmation**: default ON before each creation, with a "Don't ask again" switch that
+  turns `confirmCreate` off. Self-cap overflow and "Try anyway" (after a server limit) go
+  through the same confirmation when enabled.
+- **Daily limit management**:
+  - Successful creations are timestamped in `pool.<id>.usage` (pruned after 48 h) and
+    counted per local calendar day. Only 2xx with a non-blank `address` counts.
+  - Usage card shows `used / self-cap · left`, progress bar, warning at ≤ 5 left, and
+    "resets after local midnight".
+  - Self-cap setting `dailyCap` default 30, adjustable 1–30. At the cap the create button
+    opens a dialog with "Create anyway" (up to DuckDuckGo's 30/day), "Raise self-cap in
+    Settings", Cancel. At 30 local creations the button is disabled for the day.
+  - `429` or body containing `max_number_of_addresses_reached` / `maximum of 30` stores
+    `pool.<id>.limitDay = today` (per-token lock until next local midnight) and shows an
+    error banner; the usage card offers "Try anyway" (single manual attempt) while the
+    local count is below 30. No automatic retries ever.
+  - Token check after saving a token is a non-destructive `GET addresses?address=…`:
+    401/403 → rejected banner with "Change token"; other responses → saved/connected.
+- **Per-token pools**: `poolId = first 16 hex chars of SHA-256(normalized token)`. Keys
+  `pool.<poolId>.addresses`, `pool.<poolId>.usage`, `pool.<poolId>.limitDay` in
+  `SharedPreferences("duckmail_pools")`. Clear history clears only `.addresses` (keeps
+  usage and lock state; Undo available briefly). Removing the token keeps the pool data so
+  re-adding the same token restores it. No shared/embedded token or backend.
+- **Address list**: pinned first then newest; tap or copy button copies to clipboard (with
+  optional auto-clear after 30 s / 2 min), pin, remove (confirm optional, default off, with
+  Undo banner), long-press to add/edit a note (≤ 80 chars), search when > 3 addresses.
+- **Settings**: theme Light/Dark, high contrast, text size (Compact/Default/Large), confirm
+  before creating, auto-copy new address, clipboard clear timer, daily self-cap stepper,
+  confirm before deleting one address, clear history, change/remove token.
+- **Error banners**: token rejected (action Change token), server limit (lock + Try anyway),
+  other HTTP `Server error (HTTP n). Nothing was created`, network error, unexpected
+  response. Errors persist until the next action; OK/INFO banners auto-dismiss (~4.5 s).
+- **Theme**: `Palette.of(dark, highContrast)` light/dark colors; neumorphic surfaces drawn
+  by `NeuDrawable` (raised dual shadows / inset gradient), `NeuSwitch`, `BarView`,
+  segmented controls, and framework-widget-only components; no XML layouts for screens.
+
+## 5. Storage & security (updated for pools)
+
+- **Token** → `SharedPreferences("duckmail_secure")` (AES-256-GCM via Android Keystore).
+- **Pools** → `SharedPreferences("duckmail_pools")` per-token JSON/meta as in 4A; never
+  sent anywhere. Backup disabled (`allowBackup=false`, `fullBackupContent=false`,
+  `dataExtractionRules` excludes shared prefs from cloud backup/device transfer).
+- Permission list in the manifest: `INTERNET` and `ACCESS_NETWORK_STATE`.
+
+## 5A. Original storage notes
 
 - **Token** → `SharedPreferences("duckmail_secure")`, value =
   Base64(IV ‖ ciphertext), AES-256-GCM key generated in **Android Keystore**
@@ -149,22 +205,22 @@ over the old one (no uninstall needed). Documented in the README.
 
 ```
 .github/workflows/build.yml
-.gitignore
-LICENSE (MIT)
-README.md
+.gitignore · LICENSE (MIT) · README.md · DESIGN.md
 settings.gradle.kts · build.gradle.kts · gradle.properties
+gradlew · gradle/wrapper/{gradle-wrapper.jar,gradle-wrapper.properties}
 keystore/duckmail-release.p12
 app/build.gradle.kts · app/proguard-rules.pro
 app/src/main/AndroidManifest.xml
 app/src/main/java/com/monkey453qw/duckmail/
-    MainActivity.kt · SetupActivity.kt
-    data/TokenStore.kt · data/AddressStore.kt
-    net/DuckApi.kt · net/ApiResult.kt
-    ui/AddressAdapter.kt
+    MainActivity.kt          (state, rendering, creation flow, storage actions)
+    MainDialogs.kt           (settings, token, confirm, note, about, menu)
+    Widgets.kt               (NeuBox, NeuButton, NeuIconButton, BarView, segmented, inputs)
+    NeuDrawable.kt · NeuSwitch.kt · Palette.kt · Ui.kt · Prefs.kt
+    TokenStore.kt · AddressStore.kt · DuckApi.kt
 app/src/main/res/
-    layout/{activity_main,activity_setup,item_address}.xml
-    values/{strings,colors,themes}.xml · values-night/colors.xml
-    drawable/{ic_launcher_foreground,ic_launcher_background,ic_settings,ic_delete}.xml
+    values/{strings,colors,themes}.xml
+    drawable/ic_*.xml (vector icons + launcher foreground)
+    xml/data_extraction_rules.xml
     mipmap-anydpi-v26/ic_launcher.xml
 ```
 
