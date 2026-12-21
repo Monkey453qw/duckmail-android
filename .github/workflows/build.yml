@@ -42,6 +42,11 @@ jobs:
       - name: Run launch smoke test
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Print test results
+        if: always()
+        run: |
+          find app/build/test-results -name '*.xml' -print -exec cat {} \; || true
+
       - name: Build release APK
         run: gradle assembleRelease --no-daemon --stacktrace
 
