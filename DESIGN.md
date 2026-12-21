@@ -185,9 +185,10 @@ agreed neumorphic prototype and these additions:
 `.github/workflows/build.yml`, triggered on push to `main`, tag push, and
 `workflow_dispatch`:
 
-1. `ubuntu-latest`, Temurin **JDK 17**, `android-actions/setup-android@v3` +
-   install `platforms;android-34` & `build-tools;34.0.0`,
-   `gradle/actions/setup-gradle@v4` pinned to **Gradle 8.7**
+1. `ubuntu-latest`, Temurin **JDK 17**, the runner's preinstalled Android SDK
+   (`ANDROID_HOME`, no `setup-android` action — its v3 SDK bootstrap fails on the
+   current runner image), install `platforms;android-34` & `build-tools;34.0.0`,
+   `gradle/actions/setup-gradle@v4` with **Gradle 8.7**
    (golden combo: Gradle 8.7 + AGP 8.5.2 + Kotlin 1.9.24).
 2. `gradle assembleRelease` (signed).
 3. Uploads `DuckMail.apk` as an artifact **and** creates/updates a rolling GitHub

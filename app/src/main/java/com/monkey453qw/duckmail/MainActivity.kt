@@ -835,7 +835,17 @@ class MainActivity : Activity() {
 
     internal fun saveTokenAndCheck(tok: String) {
         val same = tok == token
-        tokenStore.save(tok)
+        val saved = runCatching { tokenStore.save(tok) }.isSuccess
+        if (!saved) {
+            showBannerAndRender(
+                Banner(
+                    "Couldn't store the token securely on this phone. Try again, or check that the device has a working lock screen/keystore.",
+                    Tone.ERROR,
+                    autoDismiss = false,
+                ),
+            )
+            return
+        }
         if (!same) switchPool(tok)
         searchQuery = ""
         inFlight = false

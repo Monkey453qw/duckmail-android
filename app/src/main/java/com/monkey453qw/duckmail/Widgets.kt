@@ -213,6 +213,7 @@ class NeuButton(
         spinner.visibility = if (loading) VISIBLE else GONE
         label.text = if (loading && busyText != null) busyText else normalText
         isEnabled = !loading
+        if (loading) alpha = 1f
     }
 
     override fun setEnabled(enabled: Boolean) {
