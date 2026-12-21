@@ -80,9 +80,9 @@ class MainActivity : Activity() {
         prefs = Prefs(this)
         store = AddressStore(this)
         tokenStore = TokenStore(this)
-        applyPalette()
         root = FrameLayout(this)
         setContentView(root)
+        applyPalette()
         val tok = tokenStore.load()
         if (tok != null) switchPool(tok)
         render()
@@ -108,7 +108,9 @@ class MainActivity : Activity() {
         window.navigationBarColor = palette.bgBase
         val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        val c = window.insetsController
+        // window.insetsController throws if the decor view has not been installed yet;
+        // decorView forces installation on API 31+, so this is safe at any call site.
+        val c = window.decorView.windowInsetsController
         if (c != null) {
             if (!palette.dark) c.setSystemBarsAppearance(light, light) else c.setSystemBarsAppearance(0, light)
         }
