@@ -2,8 +2,8 @@ package com.monkey453qw.duckmail
 
 /** Single source of truth for identity, repository links and update endpoints. */
 object AppInfo {
-    const val VERSION = "1.4.0"
-    const val VERSION_CODE = 6
+    const val VERSION = "1.4.1"
+    const val VERSION_CODE = 7
     const val DEVELOPER = "Vishesh"
     const val GITHUB_USER = "Monkey453qw"
     const val REPO = "Monkey453qw/duckmail-android"

@@ -1,8 +1,8 @@
 # DuckMail — Design Specification
 
-Status: **implemented — v1.4.0 in this repository** (single-activity neumorphic UI per the
+Status: **implemented — v1.4.1 in this repository** (single-activity neumorphic UI per the
 approved prototype; see section 4A for the additional agreed behaviours and section 4B
-for the v1.4.0 read-only Mailbox).
+for the v1.4.0 read-only Mailbox; v1.4.1 adds strict TLS host name verification to IMAP).
 Source of API facts: DuckDuckGo Android tag `5.308.0`
 (`https://github.com/duckduckgo/Android/archive/refs/tags/5.308.0.zip`).
 
@@ -55,7 +55,7 @@ like a password; if the app starts returning 401, repeat for a fresh token.
 |---|---|
 | Name | **DuckMail** |
 | Package | `com.monkey453qw.duckmail` |
-| Version | `1.4.0` (versionCode 6) |
+| Version | `1.4.1` (versionCode 7) |
 | minSdk | **31 (Android 12)** |
 | target / compile SDK | 34 |
 | ABI | none — pure Kotlin, no native `.so` → runs on **arm64-v8a** and all others |
@@ -213,6 +213,8 @@ agreed neumorphic prototype and these additions:
   controls and the OTP chip border).
   - **Read-only by construction**: the IMAP client (`ImapClient`) issues only `EXAMINE`,
     `UID SEARCH`, `UID FETCH ... BODY.PEEK[...]`, `LOGIN`, `STARTTLS` and `LOGOUT`;
+    TLS and STARTTLS sockets set `endpointIdentificationAlgorithm = "HTTPS"` so the
+    certificate must match the configured IMAP host;
     `validateConfig` rejects control characters in credentials. There are deliberately no
     Reply, Reply-All, Forward, Compose, Send or Drafts actions, and no action deletes,
     expunges, moves, flags or marks read on the server. Deleting a message, clearing cached

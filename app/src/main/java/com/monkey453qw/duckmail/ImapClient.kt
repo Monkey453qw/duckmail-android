@@ -236,6 +236,7 @@ class ImapClient(
         socket = s
         s.connect(InetSocketAddress(config.host, config.port), timeoutMs)
         s.soTimeout = timeoutMs
+        enableHostnameVerification(s)
         s.startHandshake()
         input = BufferedInputStream(s.getInputStream())
         output = BufferedOutputStream(s.getOutputStream())
@@ -246,10 +247,18 @@ class ImapClient(
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val ssl = factory.createSocket(plain, config.host, config.port, true) as SSLSocket
         ssl.soTimeout = timeoutMs
+        enableHostnameVerification(ssl)
         ssl.startHandshake()
         socket = ssl
         input = BufferedInputStream(ssl.getInputStream())
         output = BufferedOutputStream(ssl.getOutputStream())
+    }
+
+    /** Raw SSLSocket does not verify that the certificate matches config.host by default. */
+    private fun enableHostnameVerification(s: SSLSocket) {
+        val params = s.sslParameters
+        params.endpointIdentificationAlgorithm = "HTTPS"
+        s.sslParameters = params
     }
 
     private fun readGreeting() {
