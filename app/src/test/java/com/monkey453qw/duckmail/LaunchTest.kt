@@ -2,6 +2,9 @@ package com.monkey453qw.duckmail
 
 import android.app.Dialog
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -129,11 +132,11 @@ class LaunchTest {
         assertFalse(a.store.loadEntries(pid).any { it.id == "1" })
         assertNotNull(a.banner)
 
-        // Floating "+ New" pill is a child of the root frame, above the ScrollView.
-        val root = a.root!!
+        // Floating "+ New" pill is a child of the content layer, above the ScrollView.
+        val content = a.contentLayer!!
         var fabFound = false
-        for (i in 0 until root.childCount) {
-            val child = root.getChildAt(i)
+        for (i in 0 until content.childCount) {
+            val child = content.getChildAt(i)
             if (child is NeuButton) {
                 fabFound = true
                 assertEquals("+ New", child.contentDescription.toString().take(5))
@@ -178,6 +181,40 @@ class LaunchTest {
         // Fresh Activity has no token in this test environment, so it simply shows the
         // "previous token" info banner; the queued outcome must have been consumed.
         assertNotNull(b.banner)
+    }
+
+
+    @Test
+    fun entrySplashCreditsVisheshAndAboutDialogShowsUpdater() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val overlay = a.splashOverlay
+        assertNotNull(overlay)
+        val splashTexts = collectTexts(overlay!!)
+        assertTrue(splashTexts.any { it.contains("Made by Vishesh", ignoreCase = true) })
+
+        a.showAboutDialog()
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull(dialog)
+        val aboutTexts = collectTexts(dialog.window!!.decorView)
+        assertTrue(aboutTexts.any { it.contains("Check for updates") })
+        assertTrue(aboutTexts.any { it.contains("Vishesh") })
+        assertTrue(aboutTexts.any { it.contains("Monkey453qw/duckmail-android") })
+        dismissLatest()
+
+        // Splash is marked as shown for this process and is not replayed on a second Activity.
+        val second = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertEquals(true, second.graph.splashShown)
+        assertEquals(null, second.splashOverlay)
+    }
+
+    private fun collectTexts(root: View): List<String> {
+        val out = mutableListOf<String>()
+        fun walk(v: View) {
+            if (v is TextView) out += v.text?.toString().orEmpty()
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(root)
+        return out
     }
 
     private fun dismissLatest() {

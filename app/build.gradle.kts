@@ -24,8 +24,8 @@ android {
         applicationId = "com.monkey453qw.duckmail"
         minSdk = 31
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
     }
 
     signingConfigs {

@@ -1,6 +1,6 @@
 # DuckMail — Design Specification
 
-Status: **implemented — v1.2.0 in this repository** (single-activity neumorphic UI per the
+Status: **implemented — v1.3.0 in this repository** (single-activity neumorphic UI per the
 approved prototype; see section 4A for the additional agreed behaviours).
 Source of API facts: DuckDuckGo Android tag `5.308.0`
 (`https://github.com/duckduckgo/Android/archive/refs/tags/5.308.0.zip`).
@@ -54,11 +54,11 @@ like a password; if the app starts returning 401, repeat for a fresh token.
 |---|---|
 | Name | **DuckMail** |
 | Package | `com.monkey453qw.duckmail` |
-| Version | `1.2.0` (versionCode 4) |
+| Version | `1.3.0` (versionCode 5) |
 | minSdk | **31 (Android 12)** |
 | target / compile SDK | 34 |
 | ABI | none — pure Kotlin, no native `.so` → runs on **arm64-v8a** and all others |
-| Permissions | `INTERNET` only |
+| Permissions | `INTERNET`, `ACCESS_NETWORK_STATE`, `REQUEST_INSTALL_PACKAGES` (in-app updater only) |
 | Deps | **zero** third-party libs (framework widgets, `HttpURLConnection`, `org.json`, SharedPreferences, Android Keystore) |
 | Backup | `allowBackup=false` (token never goes to Google cloud backup) |
 | Cleartext | disabled (HTTPS only) |
@@ -185,7 +185,22 @@ agreed neumorphic prototype and these additions:
   themes; `PaletteContrastTest` enforces the ratios.
 - **Settings**: theme Light/Dark, high contrast, text size (Compact/Default/Large), confirm
   before creating, auto-copy new address, clipboard clear timer, daily self-cap stepper,
-  confirm before deleting one address, clear history, change/remove token.
+  confirm before deleting one address, clear history, change/remove token, and About.
+- **v1.3.0**: light accent changed to bright orange `#F97316` / `#FB923C` with dark ink
+  `#2B1400` (≥ 6.2:1) for the floating + New pill and primary buttons; controls use
+  `accentInk` for selected/on thumbnails. First-launch-per-process `SplashOverlay` shows the
+  logo, name and **Made by Vishesh** credit with a short fade/scale intro and fade-out
+  (static + brief when Reduce motion is on). `About & updates` (from Settings, menu, or
+  brand button) lists version/build/package, developer **Vishesh (@Monkey453qw)**, repo,
+  releases, issue tracker and MIT license, and drives the app-scoped `Updater`.
+- **In-app updater (v1.3.0)**: `AppInfo` holds repo/update URLs; CI publishes
+  `DuckMail.version` (`versionName`/`versionCode`) alongside the APK and checksum.
+  `Updater` (single-thread `updateIo`, no automatic checks) fetches the version file,
+  compares numeric versions + versionCode, downloads the APK to `cache/updates/`, checks
+  the SHA-256 from the published `.sha256` (deleting on mismatch), then installs via
+  `ApkProvider` (non-exported ContentProvider with `grantUriPermissions`, filename-validated,
+  confined to `cache/updates/`) and Android's package installer. Missing unknown-source
+  permission opens `ACTION_MANAGE_UNKNOWN_APP_SOURCES` and shows a note to retry.
 - **Error banners**: token rejected (action Change token), server limit (lock + Try anyway),
   other HTTP `Server error (HTTP n). Nothing was created`, network error, unexpected
   response. Errors persist until the next action; OK/INFO banners auto-dismiss (~4.5 s).
@@ -199,7 +214,8 @@ agreed neumorphic prototype and these additions:
 - **Pools** → `SharedPreferences("duckmail_pools")` per-token JSON/meta as in 4A; never
   sent anywhere. Backup disabled (`allowBackup=false`, `fullBackupContent=false`,
   `dataExtractionRules` excludes shared prefs from cloud backup/device transfer).
-- Permission list in the manifest: `INTERNET` and `ACCESS_NETWORK_STATE`.
+- Permission list in the manifest: `INTERNET`, `ACCESS_NETWORK_STATE`, and
+  `REQUEST_INSTALL_PACKAGES` (only for the user-initiated in-app updater).
 
 ## 5A. Original storage notes
 
@@ -273,7 +289,9 @@ app/build.gradle.kts · app/proguard-rules.pro
 app/src/main/AndroidManifest.xml
 app/src/main/java/com/monkey453qw/duckmail/
     MainActivity.kt          (state, rendering, creation flow, storage actions)
-    MainDialogs.kt           (settings, token, confirm, note, about, menu)
+    MainDialogs.kt           (settings, token, confirm, note, about/updates, menu)
+    AppInfo.kt · Updater.kt  (repo/developer metadata, update download/verify/install)
+    Splash.kt                (one-time entrance animation, "Made by Vishesh")
     Widgets.kt               (NeuBox, NeuButton, NeuIconButton, BarView, segmented, inputs)
     NeuDrawable.kt · NeuSwitch.kt · Palette.kt · Ui.kt · Prefs.kt
     TokenStore.kt · AddressStore.kt · DuckApi.kt

@@ -55,8 +55,11 @@ class MainActivity : Activity() {
     internal var alive: Boolean = false
     internal var creationListener: ((CreationOutcome) -> Unit)? = null
     internal var authListener: ((TokenSaveResult) -> Unit)? = null
+    internal var aboutUpdaterListener: ((UpdateState) -> Unit)? = null
 
     internal var root: FrameLayout? = null
+    internal var contentLayer: FrameLayout? = null
+    internal var splashOverlay: SplashOverlay? = null
     internal var scroll: ScrollView? = null
     internal var listContainer: LinearLayout? = null
     internal var listHeaderLabel: TextView? = null
@@ -89,11 +92,14 @@ class MainActivity : Activity() {
         tokenStore = graph.tokenStore
         alive = true
         root = FrameLayout(this)
+        contentLayer = FrameLayout(this)
+        root?.addView(contentLayer, FrameLayout.LayoutParams(MP, MP))
         setContentView(root)
         applyPalette()
         val tok = tokenStore.load()
         if (tok != null) switchPool(tok)
         render()
+        showSplashIfNeeded()
         val cl: (CreationOutcome) -> Unit = { outcome ->
             if (!alive || isFinishing || isDestroyed) creation.requeue(outcome) else onCreationOutcome(outcome)
         }
@@ -108,10 +114,29 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         alive = false
+        aboutUpdaterListener?.let { graph.updater.detach(it) }
+        aboutUpdaterListener = null
+        splashOverlay?.let { root?.removeView(it) }
+        splashOverlay = null
         creationListener?.let { creation.detach(it) }
         authListener?.let { auth.detach(it) }
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    /** Plays the entrance splash once per process launch; skipped on Activity recreation. */
+    internal fun showSplashIfNeeded() {
+        if (graph.splashShown) return
+        graph.splashShown = true
+        val r = root ?: return
+        splashOverlay = SplashOverlay(this, palette, prefs.reducedMotion) {
+            val current = splashOverlay
+            splashOverlay = null
+            if (current != null) r.removeView(current)
+        }
+        val overlay = splashOverlay ?: return
+        r.addView(overlay, FrameLayout.LayoutParams(MP, MP))
+        overlay.post { if (alive) overlay.start() }
     }
 
     internal fun tsp(v: Float): Float = v * prefs.textScale
@@ -135,6 +160,7 @@ class MainActivity : Activity() {
             if (!palette.dark) c.setSystemBarsAppearance(light, light) else c.setSystemBarsAppearance(0, light)
         }
         root?.setBackgroundColor(palette.bgBase)
+        contentLayer?.setBackgroundColor(palette.bgBase)
     }
 
     internal fun toggleTheme() {
@@ -165,7 +191,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- render
 
     internal fun render(scrollToHeader: Boolean = false) {
-        val r = root ?: return
+        val r = contentLayer ?: return
         val prevY = if (!scrollToHeader) (scroll?.scrollY ?: 0) else 0
         r.removeAllViews()
         listContainer = null

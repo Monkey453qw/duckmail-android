@@ -60,7 +60,7 @@ internal fun MainActivity.switchColors(): NeuSwitch.SwitchColors {
         light = p.neuLight,
         dark = p.neuDark,
         thumbOff = if (p.dark) Color.parseColor("#7C8699") else Color.WHITE,
-        thumbOn = Color.WHITE,
+        thumbOn = p.accentInk,
         trackBorder = p.borderSubtle,
     )
 }
@@ -79,7 +79,7 @@ internal fun MainActivity.showMenu() {
     col.addView(dTitle("Menu"))
     item("Settings", R.drawable.ic_tag) { showSettings() }
     item(if (token == null) "Add token" else "Change token", R.drawable.ic_shield) { showTokenDialog() }
-    item("How it works", R.drawable.ic_brand_duck) { showAboutDialog() }
+    item("About & updates", R.drawable.ic_brand_duck) { showAboutDialog() }
     if (entries.isNotEmpty()) {
         item("Clear history…", R.drawable.ic_trash, BtnStyle.DANGER) { requestClearHistory() }
     }
@@ -655,28 +655,164 @@ internal fun MainActivity.showTokenDialog() {
 internal fun MainActivity.showAboutDialog() {
     val p = palette
     val col = dialogColumn()
+    val dlgRef = arrayOfNulls<Dialog>(1)
+    var installNote: String? = null
+
     val head = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
     head.addView(mkIcon(R.drawable.ic_brand_duck, 28, p.accent))
-    head.addView(
-        t("DuckMail", 20f, p.ink, sansBold),
-        LinearLayout.LayoutParams(0, WC, 1f).apply { marginStart = dpi(10) },
+    val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    heading.addView(t("About DuckMail", 20f, p.ink, sansBold))
+    heading.addView(
+        t("Made by Vishesh (@${AppInfo.GITHUB_USER}) · v${AppInfo.VERSION} (build ${AppInfo.VERSION_CODE})", 12f, p.inkMuted),
+        llp(MP, WC, top = 2),
     )
+    head.addView(heading, LinearLayout.LayoutParams(0, WC, 1f).apply { marginStart = dpi(10) })
     col.addView(head)
 
     val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    fun para(text: String, top: Int = 10, face: Typeface = sansNormal, color: Int = p.inkSecondary, size: Float = 13f) {
+    fun para(
+        text: String,
+        top: Int = 10,
+        face: Typeface = sansNormal,
+        color: Int = p.inkSecondary,
+        size: Float = 13f,
+    ) {
         body.addView(
             t(text, size, color, face).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
             llp(MP, WC, top = top),
         )
     }
+    fun bodyButton(label: String, iconRes: Int? = null, style: BtnStyle = BtnStyle.SECONDARY, marginTop: Int = 8): NeuButton {
+        val b = NeuButton(
+            this, label, p, style, 46, 15f, iconRes = iconRes, textScale = prefs.textScale,
+        ) {}
+        body.addView(b, llp(MP, dpi(46), top = marginTop))
+        return b
+    }
+    fun openExternal(url: String) {
+        dlgRef[0]?.dismiss()
+        main.post { openUrl(url) }
+    }
+
+    // --- Updates (driven by the app-scoped Updater; nothing runs automatically)
+    para("App updates", top = 14, face = sansBold, color = p.ink, size = 14f)
+    val updateHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    body.addView(updateHost, llp(MP, WC, top = 2))
+
+    fun renderUpdate(st: UpdateState) {
+        if (st !is UpdateState.Ready) installNote = null
+        updateHost.removeAllViews()
+        fun add(v: View, top: Int = 8) {
+            updateHost.addView(v, llp(MP, WC, top = top))
+        }
+        fun message(text: String, color: Int = p.inkSecondary) {
+            add(
+                t(text, 13f, color).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
+                top = 8,
+            )
+        }
+        fun action(label: String, style: BtnStyle = BtnStyle.PRIMARY, loading: Boolean = false, onClick: () -> Unit): NeuButton {
+            val b = NeuButton(this, label, p, style, 46, 16f, textScale = prefs.textScale, onClick = onClick)
+            if (loading) b.setLoading(true, label)
+            return b
+        }
+        when (st) {
+            UpdateState.Idle -> {
+                message(
+                    "Check GitHub for the latest DuckMail release. Updates download over HTTPS, " +
+                        "are verified against the published SHA-256 checksum, then Android asks you to confirm the install.",
+                )
+                add(action("Check for updates") { graph.updater.check() })
+            }
+            UpdateState.Checking -> {
+                message("Checking GitHub for the latest release…")
+                add(action("Checking…", loading = true) {})
+            }
+            is UpdateState.UpToDate -> {
+                message("You're up to date on DuckMail ${st.currentVersion}.")
+                add(action("Check again", BtnStyle.SECONDARY) { graph.updater.check() })
+            }
+            is UpdateState.Available -> {
+                message("DuckMail ${st.version} is available on GitHub. You're on ${AppInfo.VERSION}.")
+                add(action("Download update") { graph.updater.download() })
+            }
+            is UpdateState.Downloading -> {
+                message("Downloading DuckMail ${st.version}… ${st.percent}%")
+                add(BarView(this, p, st.percent / 100f, p.accent, p.accentBright), top = 8)
+            }
+            is UpdateState.Ready -> {
+                message(
+                    "DuckMail ${st.version} is downloaded and its SHA-256 checksum matched. " +
+                        "Android will ask you to confirm the install.",
+                )
+                add(action("Install update") {
+                    when (val r = graph.updater.install(this@showAboutDialog)) {
+                        InstallResult.Started -> {
+                            installNote = "Opening Android's installer…"
+                            main.post { renderUpdate(graph.updater.state) }
+                        }
+                        InstallResult.NeedsPermission -> {
+                            installNote = "Allow “Install unknown apps” for DuckMail, then return here and tap Install update again."
+                            main.post { renderUpdate(graph.updater.state) }
+                        }
+                        is InstallResult.Failed -> {
+                            installNote = r.message
+                            main.post { renderUpdate(graph.updater.state) }
+                        }
+                    }
+                })
+            }
+            is UpdateState.Failed -> {
+                message(st.message, p.danger)
+                val label = if (st.canRetryDownload) "Try download again" else "Try again"
+                add(action(label) { graph.updater.retry() })
+            }
+        }
+        installNote?.let { note ->
+            add(
+                t(note, 12.5f, p.inkSecondary).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
+                top = 8,
+            )
+        }
+    }
+    renderUpdate(graph.updater.state)
+
+    // --- Developer & repository
+    para("Developer & repository", top = 16, face = sansBold, color = p.ink, size = 14f)
+    para(
+        "Vishesh (@${AppInfo.GITHUB_USER}) designs, develops and maintains DuckMail. The app is " +
+            "open source on GitHub under the MIT License, and every release is built by GitHub Actions.",
+    )
+    para(
+        "Developer: Vishesh (@${AppInfo.GITHUB_USER})\n" +
+            "Repository: github.com/${AppInfo.REPO}\n" +
+            "Releases: github.com/${AppInfo.REPO}/releases\n" +
+            "License: ${AppInfo.LICENSE}\n" +
+            "Package: ${AppInfo.PACKAGE}\n" +
+            "Installed: ${AppInfo.VERSION} (build ${AppInfo.VERSION_CODE})",
+        top = 8, color = p.inkSecondary, size = 12.5f,
+    )
+    bodyButton("Repository on GitHub", R.drawable.ic_tag).setOnClickListener { openExternal(AppInfo.REPO_URL) }
+    bodyButton("Vishesh's GitHub profile", R.drawable.ic_brand_duck).setOnClickListener { openExternal(AppInfo.DEVELOPER_URL) }
+    val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    val releases = NeuButton(this, "Releases", p, BtnStyle.SECONDARY, 44, 14.5f, textScale = prefs.textScale) {
+        openExternal(AppInfo.RELEASES_URL)
+    }
+    val issues = NeuButton(this, "Report an issue", p, BtnStyle.SECONDARY, 44, 14.5f, textScale = prefs.textScale) {
+        openExternal(AppInfo.ISSUES_URL)
+    }
+    links.addView(releases, LinearLayout.LayoutParams(0, dpi(44), 1f))
+    links.addView(issues, LinearLayout.LayoutParams(0, dpi(44), 1f).apply { marginStart = dpi(8) })
+    body.addView(links, llp(MP, WC, top = 8))
+
     para(
         "DuckMail creates private @duck.com addresses using your own DuckDuckGo Email Protection account. " +
-            "Everything — token, history and usage count — stays on this phone. Sign-in talks only to DuckDuckGo over HTTPS.",
-        top = 12,
+            "Everything — token, history and usage count — stays on this phone. Sign-in and address calls go " +
+            "only to DuckDuckGo over HTTPS.",
+        top = 16,
     )
     para("How creating works", top = 14, face = sansBold, color = p.ink, size = 14f)
     para(
@@ -711,11 +847,14 @@ internal fun MainActivity.showAboutDialog() {
     para(
         "The token is encrypted with Android Keystore (AES-256-GCM) and never logged. " +
             "No telemetry, no analytics, no cloud backup. Network calls go directly to " +
-            "quack.duckduckgo.com over HTTPS.",
+            "quack.duckduckgo.com over HTTPS. Updates are checked only when you ask, come from this " +
+            "public repository's latest GitHub release, and are checksum-verified before install. " +
+            "DuckMail uses no third-party runtime libraries.",
     )
     para(
-        "DuckMail 1.2.0 · Not affiliated with DuckDuckGo. quack.duckduckgo.com is an internal endpoint " +
-            "and may change or rate-limit without notice.",
+        "DuckMail ${AppInfo.VERSION} · Made by Vishesh (@${AppInfo.GITHUB_USER}) · ${AppInfo.LICENSE} · " +
+            "Not affiliated with DuckDuckGo. quack.duckduckgo.com is an internal endpoint and may change or " +
+            "rate-limit without notice.",
         top = 14, color = p.inkMuted, size = 11.5f,
     )
 
@@ -727,12 +866,22 @@ internal fun MainActivity.showAboutDialog() {
     sv.addView(body, FrameLayout.LayoutParams(MP, WC))
     col.addView(sv, LinearLayout.LayoutParams(MP, scrollH).apply { topMargin = dpi(6) })
 
-    var dlg: Dialog? = null
-    val ok = NeuButton(this, "Got it", p, BtnStyle.PRIMARY, 54, 18f, textScale = prefs.textScale) {
-        dlg?.dismiss()
+    val ok = NeuButton(this, "Close", p, BtnStyle.PRIMARY, 54, 18f, textScale = prefs.textScale) {
+        dlgRef[0]?.dismiss()
     }
     col.addView(ok, llp(MP, dpi(54), top = 10))
-    dlg = showPanel(dialogPanel(col))
+
+    val listener: (UpdateState) -> Unit = { st ->
+        if (alive && !isDestroyed && dlgRef[0]?.isShowing == true) renderUpdate(st)
+    }
+    val dlg = showPanel(dialogPanel(col))
+    dlgRef[0] = dlg
+    dlg.setOnDismissListener {
+        graph.updater.detach(listener)
+        if (aboutUpdaterListener === listener) aboutUpdaterListener = null
+    }
+    aboutUpdaterListener = listener
+    graph.updater.attach(listener)
 }
 
 // ------------------------------------------------------------------ settings
@@ -943,10 +1092,33 @@ internal fun MainActivity.showSettings() {
     bodyAdd(changeBtn, top = 8, height = dpi(48))
     bodyAdd(
         t(
-            "DuckMail 1.2.0 · Local-only history. No telemetry, no logs. Not affiliated with DuckDuckGo.",
+            "DuckMail ${AppInfo.VERSION} · Local-only history. No telemetry, no logs. Not affiliated with DuckDuckGo.",
             11.5f, p.inkMuted,
         ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
         top = 12,
+    )
+
+    bodyAdd(divider())
+
+    // --- About & updates
+    bodyAdd(sectionLabel("About"))
+    val aboutBtn = NeuButton(
+        this, "About DuckMail & updates", p, BtnStyle.SECONDARY, 48, 16f,
+        iconRes = R.drawable.ic_brand_duck, textScale = prefs.textScale,
+    ) {
+        val old = dlgRef[0]
+        dlgRef[0] = null
+        old?.dismiss()
+        main.post { showAboutDialog() }
+    }
+    bodyAdd(aboutBtn, top = 8, height = dpi(48))
+    bodyAdd(
+        t(
+            "Made by Vishesh (@${AppInfo.GITHUB_USER}) · ${AppInfo.LICENSE}\n" +
+                "github.com/${AppInfo.REPO}",
+            12f, p.inkMuted,
+        ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
+        top = 8,
     )
 
     val scrollH = (resources.displayMetrics.heightPixels * 0.54f).toInt()

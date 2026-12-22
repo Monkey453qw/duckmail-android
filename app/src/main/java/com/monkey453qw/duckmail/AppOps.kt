@@ -30,8 +30,11 @@ class AppGraph(context: Context) {
     val main = Handler(Looper.getMainLooper())
     val io: ExecutorService = Executors.newSingleThreadExecutor()
     val authIo: ExecutorService = Executors.newSingleThreadExecutor()
+    val updateIo: ExecutorService = Executors.newSingleThreadExecutor()
     val creation = CreationManager(this)
     val auth = AuthManager(this)
+    val updater = Updater(this)
+    @Volatile var splashShown: Boolean = false
 }
 
 data class CreationOutcome(
