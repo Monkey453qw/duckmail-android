@@ -66,6 +66,7 @@ class MainActivity : Activity() {
     internal var listHeaderView: View? = null
     internal var clearHistoryHolder: FrameLayout? = null
     internal var searchField: EditText? = null
+    internal var mailboxBadge: TextView? = null
 
     internal var token: String? = null
     internal var poolId: String? = null
@@ -110,6 +111,11 @@ class MainActivity : Activity() {
         }
         authListener = al
         auth.attach(al)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::graph.isInitialized && alive) updateMailboxBadge()
     }
 
     override fun onDestroy() {
@@ -186,6 +192,32 @@ class MainActivity : Activity() {
     internal fun isServerLocked(): Boolean {
         val pid = poolId ?: return false
         return store.serverLimitDay(pid) == store.dayKey()
+    }
+
+    internal fun unreadMailCount(): Int {
+        val pid = poolId ?: return 0
+        val now = System.currentTimeMillis()
+        val cfg = graph.mailStore.loadConfig(pid)
+        return graph.mailStore.loadMails(pid).count {
+            it.unread && mailExpiryState(it, cfg, now) != MailExpiry.EXPIRED
+        }
+    }
+
+    internal fun updateMailboxBadge() {
+        val b = mailboxBadge ?: return
+        val n = unreadMailCount()
+        b.visibility = if (n > 0) View.VISIBLE else View.GONE
+        b.text = if (n > 99) "99+" else n.toString()
+    }
+
+    internal fun openMailbox(alias: String? = null) {
+        val pid = poolId ?: return
+        val i = Intent(this, MailboxActivity::class.java)
+            .putExtra(MailboxActivity.EXTRA_POOL_ID, pid)
+        if (!alias.isNullOrBlank()) i.putExtra(MailboxActivity.EXTRA_ALIAS, alias)
+        runCatching { startActivity(i) }.onFailure {
+            Toast.makeText(this, "Couldn't open Mailbox", Toast.LENGTH_SHORT).show()
+        }
     }
 
     // ---------------------------------------------------------------- render
@@ -332,6 +364,34 @@ class MainActivity : Activity() {
         titles.addView(t("DuckMail", 21f, p.ink, sansBold))
         titles.addView(t("Private @duck.com aliases", 12f, p.inkMuted), llp(MP, WC, top = 2))
         top.addView(titles, LinearLayout.LayoutParams(0, WC, 1f).apply { marginStart = dpi(12) })
+
+        val mailHolder = FrameLayout(this)
+        val mailBtn = NeuIconButton(
+            this, p, R.drawable.ic_envelope, "Open Mailbox", 42, 19,
+            fill = p.bgSurface, tint = p.inkSecondary, shadowDp = 3.5f,
+        ) { openMailbox() }
+        mailHolder.addView(mailBtn, FrameLayout.LayoutParams(dpi(42), dpi(42)))
+        val badge = t("0", 10f, p.accentInk, sansBold).apply {
+            gravity = Gravity.CENTER
+            setPadding(dpi(5), 0, dpi(5), 0)
+            minimumWidth = dpi(18)
+            includeFontPadding = false
+            background = NeuDrawable(
+                this@MainActivity, p.accent, Color.WHITE, p.accentShadow, -1f, 0f,
+                gradientEndColor = p.accentBright,
+            )
+            visibility = View.GONE
+        }
+        mailHolder.addView(
+            badge,
+            FrameLayout.LayoutParams(WC, dpi(18), Gravity.TOP or Gravity.END),
+        )
+        mailboxBadge = badge
+        updateMailboxBadge()
+        top.addView(
+            mailHolder,
+            LinearLayout.LayoutParams(dpi(44), dpi(42)).apply { marginEnd = dpi(2) },
+        )
 
         val themeBtn = NeuIconButton(
             this, p,

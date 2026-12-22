@@ -19,6 +19,11 @@ created. Clearing history empties the list on this phone only — nothing remote
 - **v1.3.0**: brighter orange **+ New** pill (visible text contrast ≥ 6:1), an entrance
   splash animation credited to **Vishesh**, and an **About & updates** section in Settings
   with developer/repository links and in-app update checks.
+- **v1.4.0**: native **Mailbox** (read-only IMAP capture of mail sent to your `@duck.com`
+  aliases, cached on this phone only), with a 7-step setup wizard, sender/alias/state
+  filters, on-device OTP extraction and copy, safe HTML reading, local-only keep/delete
+  retention actions, and encrypted per-account credentials. No reply, forward, compose,
+  send, drafts, or server-side mailbox changes.
 
 ## Download
 
@@ -113,6 +118,27 @@ your Duck Address to get a fresh token.
   exchanges it for the token directly with DuckDuckGo; no computer or third-party site.
 - **Per-token storage**: history and daily usage are namespaced by a hash of the token, so
   different accounts/tokens on the same phone never mix.
+- **Mailbox (read-only)**: open it from the envelope button in the top bar, **⋯ → Mailbox**,
+  or an address's action sheet (**View mail for this address**). A short wizard connects
+  your own forwarding inbox with an app password and picks aliases/folders; you can also
+  open **Mail settings** any time. Sync runs only when you open Mailbox or tap **Refresh**
+  (no background worker, push, or notifications). Folders are opened with `EXAMINE`,
+  bodies fetched with `BODY.PEEK`, and mail is cached locally per account.
+  - **Strictly read-only**: there are no reply, reply-all, forward, compose, send, or draft
+    actions anywhere, and DuckMail never deletes, expunges, moves, flags or marks messages
+    on your IMAP server. Deleting or clearing mail only affects the local cache.
+  - **List**: filter by alias and by All / Unread / Expiring (~2 days left or in grace) /
+    grace period / attachments; search sender, subject, alias or OTP digits. Long-press a
+    message for actions; swipe right = **Keep** (indefinite local retention), swipe left =
+    delete cached copy. **Mark read/unread** is separate from Keep.
+  - **Reader**: sanitized HTML (scripts/styles/forms/frames dropped, remote images never
+    loaded), plain-attachment metadata only, and an on-device OTP card that copies the
+    extracted code. The extractor handles split HTML digits, entities, 4–8 digit codes,
+    dates/prices/order IDs/phones exclusion, and multiple-code hints.
+  - **Local retention**: cached messages auto-expire after your chosen retention days
+    (1–90) plus a grace cooldown (1–72 h), or are kept indefinitely per message. You can
+    pause capture, clear cached mail, reset sync cursors, or remove mailbox capture (wipes
+    encrypted credentials, server settings and cached mail while keeping your aliases).
 
 ## In-app updates
 
@@ -131,12 +157,16 @@ Android verifies it again and installs it over the existing app without losing l
   (the API has no signup endpoint; each private prefix is random; a custom personal
   username is only chosen once at signup).
 - No remote deletion (the source has no delete endpoint; only pause/resume on the website).
-- No auto-retries on create (each POST would burn a new address).
-- **No inbox / received-mail storage**: DuckDuckGo Email Protection only forwards mail to
-  your real inbox and exposes no API for reading messages delivered to `@duck.com`
-  aliases, and DuckMail has no server or mail client. Storing received mail on the phone
-  would require connecting to your real inbox (IMAP) or a backend, which this local-only
-  app does not do.
+- No automatic retries on create (each POST would burn a new address).
+- No server-side mailbox mutations: DuckDuckGo Email Protection only forwards mail to
+  your real inbox, so DuckMail's Mailbox connects **directly from the phone** to your own
+  inbox over read-only IMAP using your app password. There is no DuckMail backend, shared
+  or pooled token, or third-party mail relay. DuckMail never sends mail and never deletes,
+  expunges, moves, flags or marks messages read on the server; it only reads selected
+  folders into an encrypted-credential, pool-scoped local cache on this phone.
+- No background mail sync, push service, or notifications: sync only runs when you open
+  Mailbox or tap Refresh.
+- No attachment downloads (metadata only) and no remote image loading in the reader.
 - No telemetry, no token logging, no cloud backup (`allowBackup=false`, backup rules exclude
   preferences), no shared/pooled token or backend.
 
@@ -182,6 +212,13 @@ their own secrets and key.
   `pool.<hash>.addresses`, `pool.<hash>.usage`, `pool.<hash>.limitDay`. The raw token is
   never used as a storage key. Writes use `commit()`; if a save fails the UI reports it
   instead of claiming the change was saved.
+- Mailbox: configuration, sync cursors/status and cached messages live per pool id in
+  private `SharedPreferences("duckmail_mail")`. The IMAP password is encrypted with
+  AES-256-GCM using a non-exportable Android Keystore key (`duckmail_mailbox_key`) and
+  stored in private `SharedPreferences("duckmail_mail_secure")`; a decryption failure wipes
+  the stored ciphertext. Cached mail stays on the device until locally deleted or expired,
+  and `Remove mail capture` wipes the encrypted credentials, server settings and cached
+  mail for that pool while keeping your aliases.
 - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, and `REQUEST_INSTALL_PACKAGES` (only
   used when you tap **Install update** in About; Android still asks for unknown-app
   install permission). HTTPS only, cleartext disabled, no logs of token or API responses.

@@ -27,13 +27,17 @@ class AppGraph(context: Context) {
     val prefs = Prefs(appContext)
     val store = AddressStore(appContext)
     val tokenStore = TokenStore(appContext)
+    val mailStore = MailStore(appContext)
+    val mailCredentials = MailCredentialStore(appContext)
     val main = Handler(Looper.getMainLooper())
     val io: ExecutorService = Executors.newSingleThreadExecutor()
     val authIo: ExecutorService = Executors.newSingleThreadExecutor()
     val updateIo: ExecutorService = Executors.newSingleThreadExecutor()
+    val mailIo: ExecutorService = Executors.newSingleThreadExecutor()
     val creation = CreationManager(this)
     val auth = AuthManager(this)
     val updater = Updater(this)
+    val mailbox = MailboxManager(this)
     @Volatile var splashShown: Boolean = false
 }
 

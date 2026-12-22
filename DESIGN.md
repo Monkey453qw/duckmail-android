@@ -1,7 +1,8 @@
 # DuckMail — Design Specification
 
-Status: **implemented — v1.3.0 in this repository** (single-activity neumorphic UI per the
-approved prototype; see section 4A for the additional agreed behaviours).
+Status: **implemented — v1.4.0 in this repository** (single-activity neumorphic UI per the
+approved prototype; see section 4A for the additional agreed behaviours and section 4B
+for the v1.4.0 read-only Mailbox).
 Source of API facts: DuckDuckGo Android tag `5.308.0`
 (`https://github.com/duckduckgo/Android/archive/refs/tags/5.308.0.zip`).
 
@@ -54,7 +55,7 @@ like a password; if the app starts returning 401, repeat for a fresh token.
 |---|---|
 | Name | **DuckMail** |
 | Package | `com.monkey453qw.duckmail` |
-| Version | `1.3.0` (versionCode 5) |
+| Version | `1.4.0` (versionCode 6) |
 | minSdk | **31 (Android 12)** |
 | target / compile SDK | 34 |
 | ABI | none — pure Kotlin, no native `.so` → runs on **arm64-v8a** and all others |
@@ -204,6 +205,51 @@ agreed neumorphic prototype and these additions:
 - **Error banners**: token rejected (action Change token), server limit (lock + Try anyway),
   other HTTP `Server error (HTTP n). Nothing was created`, network error, unexpected
   response. Errors persist until the next action; OK/INFO banners auto-dismiss (~4.5 s).
+- **v1.4.0 Mailbox (read-only)**: native read-only mail capture ported from the fixed
+  mailbox prototype, opened from the top-bar envelope button, the ⋯ menu, or an address
+  action ("View mail for this address"). A second Activity, `MailboxActivity`, hosts the
+  list, reader, settings and a 7-step setup wizard built from the same neumorphic widgets
+  and palette (orange light theme / blue dark theme, `accentBorder` for accent-themed
+  controls and the OTP chip border).
+  - **Read-only by construction**: the IMAP client (`ImapClient`) issues only `EXAMINE`,
+    `UID SEARCH`, `UID FETCH ... BODY.PEEK[...]`, `LOGIN`, `STARTTLS` and `LOGOUT`;
+    `validateConfig` rejects control characters in credentials. There are deliberately no
+    Reply, Reply-All, Forward, Compose, Send or Drafts actions, and no action deletes,
+    expunges, moves, flags or marks read on the server. Deleting a message, clearing cached
+    mail, or changing retention only touches the local cache.
+  - **Sync**: direct from phone to the user's own IMAP inbox with their own app password
+    (never a shared/embedded token or backend). Sync runs only when Mailbox opens or the
+    user taps Refresh (no background worker, push, notifications or attachment download).
+    Headers are fetched first, then full messages only when a selected alias matches;
+    same `Message-ID` copies across folders are deduplicated; UID cursors are tracked per
+    folder and UIDVALIDITY. Cached mail expires after `retentionDays` (default 7, 1–90)
+    plus `cooldownHours` grace (default 24, 1–72); kept messages are exempt.
+  - **Mailbox UI fixes from the prototype**: sanitized HTML reader (`ReaderSanitizer`
+    whitelist; scripts/styles/forms/frames/containers dropped, event handlers/attributes
+    stripped, links converted to underlined text without href, images to text
+    placeholders; remote images never loaded and flagged); long-press click suppression
+    (`suppressClickUntil`) so opening the action sheet never also opens the reader;
+    Expiring filter covers `NORMAL` messages with ≤2 days left plus `GRACE`; numeric OTP
+    search; sender/address/layout fixes including separate sender address column; swipe
+    right = Keep only with Mark read/unread as a separate action; Setup Back preserves all
+    unsaved server/provider draft fields (host, port, security, username, password,
+    provider) and returns to the prior step; copy-OTP accent border.
+  - **OTP extractor** (`OtpExtractor`, pure Kotlin): decodes HTML entities, rejoins digits
+    split across inline tags, normalizes digit groups with spaces/hyphens, prefers
+    subject/latest/topmost candidates, supports 4–8 digit codes, avoids dates, prices,
+    order/reference IDs, phone numbers and years without OTP context, and reports
+    multiple-code alternatives with a hint. Pure on-device; no network.
+  - **MIME parsing** (`MimeParser`, pure Kotlin): headers, RFC 2047 encoded words,
+    multipart/nested multipart, base64/quoted-printable, simple charsets, address
+    splitting and attachment metadata (no attachment bodies downloaded into a file).
+  - **Storage**: mailbox config/messages/sync cursors live in private
+    `SharedPreferences("duckmail_mail")` scoped by token pool id; the IMAP credential is
+    AES-256-GCM encrypted with the Android Keystore key `duckmail_mailbox_key` and stored
+    in `SharedPreferences("duckmail_mail_secure")`. `Remove mail capture` wipes credentials,
+    settings and cached mail for that pool but keeps the aliases. Clearing cached mail or
+    changing retention never touches the server. Settings allow pausing capture, showing/
+    hiding OTPs in the list, editing server/aliases/folders, retention/grace steppers,
+    local-store summary, test connection, clear cache, reset sync state and remove capture.
 - **Theme**: `Palette.of(dark, highContrast)` light/dark colors; neumorphic surfaces drawn
   by `NeuDrawable` (raised dual shadows / inset gradient), `NeuSwitch`, `BarView`,
   segmented controls, and framework-widget-only components; no XML layouts for screens.
@@ -292,6 +338,11 @@ app/src/main/java/com/monkey453qw/duckmail/
     MainDialogs.kt           (settings, token, confirm, note, about/updates, menu)
     AppInfo.kt · Updater.kt  (repo/developer metadata, update download/verify/install)
     Splash.kt                (one-time entrance animation, "Made by Vishesh")
+    MailboxActivity.kt · MailboxScreens.kt · MailboxSetup.kt · MailboxDialogs.kt · MailboxUi.kt
+                             (read-only mailbox list/reader/settings/setup UI)
+    MailboxManager.kt · ImapClient.kt · MimeParser.kt · MailModels.kt · MailStore.kt
+                             (read-only sync, MIME parsing, local mail/credential storage)
+    OtpExtractor.kt · ReaderSanitizer.kt (on-device OTP extraction and HTML sanitizer)
     Widgets.kt               (NeuBox, NeuButton, NeuIconButton, BarView, segmented, inputs)
     NeuDrawable.kt · NeuSwitch.kt · Palette.kt · Ui.kt · Prefs.kt
     TokenStore.kt · AddressStore.kt · DuckApi.kt

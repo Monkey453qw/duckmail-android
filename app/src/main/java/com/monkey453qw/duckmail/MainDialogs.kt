@@ -77,6 +77,7 @@ internal fun MainActivity.showMenu() {
         col.addView(b, llp(MP, dpi(48), top = 8))
     }
     col.addView(dTitle("Menu"))
+    item("Mailbox", R.drawable.ic_envelope) { openMailbox() }
     item("Settings", R.drawable.ic_tag) { showSettings() }
     item(if (token == null) "Add token" else "Change token", R.drawable.ic_shield) { showTokenDialog() }
     item("About & updates", R.drawable.ic_brand_duck) { showAboutDialog() }
@@ -112,6 +113,7 @@ internal fun MainActivity.showEntryActions(entry: AliasEntry) {
         col.addView(b, llp(MP, dpi(48), top = 8))
     }
     item("Copy address") { copyEntry(entry) }
+    item("View mail for this address") { openMailbox(entry.address) }
     item(if (entry.note.isBlank()) "Add note" else "Edit note") { showNoteDialog(entry) }
     item(if (entry.pinned) "Unpin" else "Pin to top") { togglePin(entry.id) }
     item("Remove from history…", BtnStyle.DANGER) { requestDelete(entry) }
