@@ -55,16 +55,23 @@ class MailboxManager(private val graph: AppGraph) {
         }
     }
 
-    fun testConnection(poolId: String, creds: MailCredentials, callback: (ConnectionTestResult) -> Unit) {
+    fun testConnection(
+        poolId: String,
+        creds: MailCredentials,
+        proxyRaw: String? = null,
+        callback: (ConnectionTestResult) -> Unit,
+    ) {
         graph.mailIo.execute {
-            val client = ImapClient(creds.toImapConfig())
+            val proxy = NetProxyConfig.resolve(proxyRaw)
+            val client = ImapClient(creds.toImapConfig().copy(proxy = proxy))
             val result = try {
                 client.connectAndLogin()
                 val info = client.examine("INBOX")
                 runCatching { client.logout() }
+                val route = if (proxy != null) " via HTTP proxy ${proxy.label}" else ""
                 ConnectionTestResult(
                     true,
-                    "Connected read-only to ${creds.host} · ${info.exists} message(s) in INBOX",
+                    "Connected read-only to ${creds.host}$route · ${info.exists} message(s) in INBOX",
                 )
             } catch (e: ImapException) {
                 client.close()
@@ -135,7 +142,7 @@ class MailboxManager(private val graph: AppGraph) {
             return MailSyncState.Error("No aliases selected. Pick aliases in Mail settings.")
         }
 
-        val client = ImapClient(creds.toImapConfig())
+        val client = ImapClient(creds.toImapConfig().copy(proxy = NetProxyConfig.active()))
         return try {
             client.connectAndLogin()
             val existing = store.loadMails(poolId).associateBy { it.id }.toMutableMap()
@@ -247,7 +254,14 @@ class MailboxManager(private val graph: AppGraph) {
 
     private fun friendlyImapError(e: ImapException, host: String): String = when (e.kind) {
         ImapException.Kind.AUTH -> "IMAP sign-in failed — check your username and app password."
-        ImapException.Kind.NETWORK -> "Couldn't reach $host. Check your connection and server details."
+        ImapException.Kind.NETWORK -> {
+            val detail = e.message.orEmpty()
+            if (detail.contains("proxy", ignoreCase = true)) {
+                "Couldn't reach $host. $detail. Check your connection and server details."
+            } else {
+                "Couldn't reach $host. Check your connection and server details."
+            }
+        }
         ImapException.Kind.TLS -> "Secure connection to $host failed. Check the port and TLS / STARTTLS setting."
         ImapException.Kind.PROTOCOL -> "Unexpected response from $host: ${e.message}"
         ImapException.Kind.SERVER -> "Mail server error: ${e.message}"

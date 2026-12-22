@@ -44,4 +44,9 @@ class Prefs(context: Context) {
     var lastPoolId: String?
         get() = sp.getString("lastPoolId", null)
         set(v) = sp.edit().putString("lastPoolId", v).apply()
+
+    /** Optional manual HTTP proxy (host:port). Empty means use the Android network proxy. */
+    var httpProxy: String
+        get() = sp.getString("httpProxy", "") ?: ""
+        set(v) = sp.edit().putString("httpProxy", v.trim()).apply()
 }

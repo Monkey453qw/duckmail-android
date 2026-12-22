@@ -48,6 +48,7 @@ internal fun MailboxActivity.startSetup(step: Int) {
     draftHost = config.host.ifBlank { prov.host }
     draftPort = (if (config.host.isBlank()) prov.port else config.port).toString()
     draftSecurity = if (config.host.isBlank()) prov.security else config.security
+    draftProxy = prefs.httpProxy
     draftUsername = config.username
     draftPassword = runCatching { graph.mailCredentials.load(poolId)?.password }.getOrNull().orEmpty()
     setupShowPass = false
@@ -126,6 +127,9 @@ private fun MailboxActivity.validateSetupDraft(): String? {
     val port = draftPort.trim().toIntOrNull()
     if (port == null || port !in 1..65535) return "Enter a valid port (993 for TLS or 143 for STARTTLS)."
     if (draftSecurity != "TLS" && draftSecurity != "STARTTLS") return "Choose TLS or STARTTLS."
+    if (draftProxy.trim().isNotEmpty() && NetProxyConfig.parse(draftProxy) == null) {
+        return "Enter the HTTP proxy as host:port, for example 192.168.49.1:8282."
+    }
     if (draftUsername.trim().isEmpty()) return "Enter your inbox username or email."
     if (draftPassword.isEmpty()) return "Enter your app password."
     return null
@@ -164,7 +168,7 @@ internal fun MailboxActivity.runSetupTest() {
         password = draftPassword,
     )
     render()
-    graph.mailbox.testConnection(poolId, creds) { res ->
+    graph.mailbox.testConnection(poolId, creds, draftProxy.trim()) { res ->
         if (seq != setupTestSeq) return@testConnection
         testingSetup = false
         setupTestResult = res
@@ -203,6 +207,7 @@ private fun MailboxActivity.saveSetupAndSync() {
         username = cfg.username,
         password = draftPassword,
     )
+    prefs.httpProxy = draftProxy.trim()
     if (!runCatching { graph.mailCredentials.save(poolId, creds) }.getOrDefault(false)) {
         setupError = "Couldn't store the app password securely in Android Keystore. Try again."
         render()
@@ -637,6 +642,27 @@ private fun MailboxActivity.renderSetupServer(col: LinearLayout) {
     pr.addView(secCol, LinearLayout.LayoutParams(0, WC, 1f))
     col.addView(pr, llp(MP, WC, top = 10))
 
+    val proxy = bindInput(
+        "192.168.49.1:8282", draftProxy, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+        mono = true,
+    ) {
+        draftProxy = it
+    }
+    col.addView(
+        setupField("HTTP proxy (optional)", insetInputRow(proxy), top = 10),
+        llp(MP, WC),
+    )
+    val detectedProxy = NetProxyConfig.system()
+    col.addView(
+        t(
+            "Leave empty to use the proxy set in Android Wi-Fi settings" +
+                (if (detectedProxy != null) " (now ${detectedProxy.label}). " else ". ") +
+                "For NetShare use 192.168.49.1:8282.",
+            11.5f, p.inkMuted,
+        ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
+        llp(MP, WC, top = 6),
+    )
+
     val user = bindInput(
         "you@example.com", draftUsername, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
     ) {
@@ -712,6 +738,10 @@ private fun MailboxActivity.renderSetupTest(col: LinearLayout) {
     )
     detailCol.addView(
         t("User: ${user.ifEmpty { "—" }}", 12f, p.inkMuted, monoNormal),
+        llp(MP, WC, top = 3),
+    )
+    detailCol.addView(
+        t("Proxy: ${NetProxyConfig.resolve(draftProxy)?.label ?: "Direct"}", 12f, p.inkMuted, monoNormal),
         llp(MP, WC, top = 3),
     )
     col.addView(setupCard(detailCol), llp(MP, WC, top = 12))

@@ -29,6 +29,9 @@ DuckMail server.
   send, drafts, or server-side mailbox changes.
 - **v1.4.1 (build 7)**: IMAP TLS now verifies that the server certificate matches the
   configured host name for both TLS and STARTTLS connections.
+- **v1.4.2 (build 8)**: works on networks that use an HTTP proxy, such as a NetShare
+  hotspot (`192.168.49.1:8282`). IMAP, DuckDuckGo API calls and updates use the Android
+  Wi-Fi proxy automatically, with an optional manual proxy field in mailbox setup.
 
 ## Download
 
@@ -108,6 +111,9 @@ over encrypted IMAP with a read-only login. You need:
    - Use port **993** with **TLS**, or port **143** with **STARTTLS**.
    - Username is usually your full email address.
    - Paste the app password, not your main password.
+   - **HTTP proxy (optional)**: leave empty to use the proxy set in Android Wi-Fi settings.
+     NetShare and similar tethering apps set one automatically. To type it yourself, use
+     `host:port`, for example `192.168.49.1:8282`.
 7. **Test Connection**: tap **Run Connection Test**. DuckMail signs in, opens `INBOX`
    read-only with `EXAMINE`, and reports the result. This test does not download or delete
    mail. You can also continue and test later in Mail settings.
@@ -135,6 +141,21 @@ over encrypted IMAP with a read-only login. You need:
   `imap.fastmail.com`.
 - **Custom server**: enter its IMAP host, port, security mode, username, and app password.
 
+### Networks with an HTTP proxy (NetShare and others)
+
+DuckMail works on normal Wi-Fi and mobile data, and also on a phone connected to a hotspot
+that shares internet through an HTTP proxy, such as **NetShare** at `192.168.49.1:8282`.
+
+- DuckMail reads the proxy from the active Wi-Fi network automatically. Connect to the
+  hotspot, set its proxy in Android Wi-Fi settings as the tethering app describes, and the
+  mailbox sync and DuckDuckGo API calls both go through it.
+- To set the proxy yourself, open the Mailbox setup step **Server Details** and enter it in
+  **HTTP proxy (optional)**, for example `192.168.49.1:8282`, then run the connection test.
+  The test result shows the route, for example `via HTTP proxy 192.168.49.1:8282`.
+- Clear the proxy field to use the Android Wi-Fi proxy again. Clear it while on normal
+  Wi-Fi to connect directly.
+- HTTPS requests (DuckDuckGo sign-in, address creation, updates) use the same proxy.
+
 ### Use it efficiently
 
 - Keep only **INBOX** selected for the fastest sync. Add **Spam** or **All Mail** only when
@@ -155,6 +176,8 @@ over encrypted IMAP with a read-only login. You need:
 - Check that the username is your full inbox address.
 - For Gmail, confirm 2-Step Verification is on before creating an app password.
 - For Outlook, confirm IMAP is enabled in the mailbox settings.
+- On a hotspot that needs an HTTP proxy (like NetShare), check the proxy address and port,
+  and make sure the connection test does not say `Direct` in the Proxy line.
 
 ## Using DuckMail
 

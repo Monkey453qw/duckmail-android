@@ -21,6 +21,7 @@ data class ImapConfig(
     val security: String,
     val username: String,
     val password: String,
+    val proxy: NetProxy? = null,
 )
 
 data class FolderInfo(
@@ -96,7 +97,7 @@ object ImapProtocol {
  */
 class ImapClient(
     private val config: ImapConfig,
-    private val timeoutMs: Int = 15_000,
+    private val timeoutMs: Int = 30_000,
 ) {
     private var socket: Socket? = null
     private var input: InputStream? = null
@@ -221,17 +222,56 @@ class ImapClient(
         }
     }
 
-    private fun openPlainSocket() {
+    /** Connects straight to the server, or opens an HTTP CONNECT tunnel through the proxy. */
+    private fun openTransportSocket(): Socket {
+        val proxy = config.proxy
+        if (proxy == null) {
+            val s = Socket()
+            socket = s
+            s.connect(InetSocketAddress(config.host, config.port), timeoutMs)
+            s.soTimeout = timeoutMs
+            return s
+        }
         val s = Socket()
         socket = s
-        s.connect(InetSocketAddress(config.host, config.port), timeoutMs)
-        s.soTimeout = timeoutMs
+        try {
+            s.connect(InetSocketAddress(proxy.host, proxy.port), timeoutMs)
+            s.soTimeout = timeoutMs
+            HttpTunnel.handshake(s, config.host, config.port)
+            return s
+        } catch (e: SocketTimeoutException) {
+            closeSocket()
+            throw ImapException("Connection timed out through HTTP proxy ${proxy.label}", ImapException.Kind.NETWORK)
+        } catch (e: IOException) {
+            closeSocket()
+            throw ImapException(
+                "Couldn't use HTTP proxy ${proxy.label}: ${e.message ?: "connection failed"}",
+                ImapException.Kind.NETWORK,
+            )
+        }
+    }
+
+    private fun openPlainSocket() {
+        val s = openTransportSocket()
         input = BufferedInputStream(s.getInputStream())
         output = BufferedOutputStream(s.getOutputStream())
     }
 
     private fun openTlsSocket() {
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        val proxy = config.proxy
+        if (proxy != null) {
+            // CONNECT tunnel first, then run TLS (with hostname check) over the tunnel.
+            val plain = openTransportSocket()
+            val ssl = factory.createSocket(plain, config.host, config.port, true) as SSLSocket
+            ssl.soTimeout = timeoutMs
+            enableHostnameVerification(ssl)
+            socket = ssl
+            ssl.startHandshake()
+            input = BufferedInputStream(ssl.getInputStream())
+            output = BufferedOutputStream(ssl.getOutputStream())
+            return
+        }
         val s = factory.createSocket() as SSLSocket
         socket = s
         s.connect(InetSocketAddress(config.host, config.port), timeoutMs)

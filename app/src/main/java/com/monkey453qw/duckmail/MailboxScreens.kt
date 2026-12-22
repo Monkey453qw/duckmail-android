@@ -481,6 +481,10 @@ internal fun MailboxActivity.renderSettings(col: LinearLayout) {
         uMax(t(if (hasServer) "${config.host}:${config.port} (${config.security})" else "No server configured", 11f, p.inkMuted, monoNormal), 1),
         llp(MP, WC, top = 2),
     )
+    connTexts.addView(
+        uMax(t("Proxy: ${NetProxyConfig.active()?.label ?: "Direct"}", 11f, p.inkMuted, monoNormal), 1),
+        llp(MP, WC, top = 2),
+    )
     connRow.addView(connTexts, LinearLayout.LayoutParams(0, WC, 1f).apply { marginEnd = dpi(8) })
     val statusPill = when {
         !hasServer -> plainPill("Not set up", p.warn, p.warnSoft)
@@ -648,7 +652,7 @@ internal fun MailboxActivity.runSettingsTest() {
     }
     testingSettings = true
     render()
-    graph.mailbox.testConnection(poolId, creds) { res ->
+    graph.mailbox.testConnection(poolId, creds, prefs.httpProxy) { res ->
         testingSettings = false
         if (!alive) return@testConnection
         if (screen == "settings") render()

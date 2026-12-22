@@ -55,7 +55,7 @@ object DuckApi {
     // a plain browser UA keeps their anomaly check from treating sign-in as a bot.
     private const val AUTH_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
-    private const val TIMEOUT_MS = 15_000
+    private const val TIMEOUT_MS = 30_000
     private val ANOMALY_RE = Regex("challenge|captcha|anomaly", RegexOption.IGNORE_CASE)
     private val LIMIT_MARKERS = listOf("max_number_of_addresses_reached", "maximum of 30")
     private val PREFIX_RE = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
@@ -160,7 +160,7 @@ object DuckApi {
         if (!isValidDuckUsername(u)) return AuthResult.InvalidUsername
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL("$AUTH_BASE/loginlink?user=${encode(u)}").openConnection() as HttpURLConnection).apply {
+            conn = openConn(URL("$AUTH_BASE/loginlink?user=${encode(u)}")).apply {
                 requestMethod = "GET"
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
@@ -201,7 +201,7 @@ object DuckApi {
         val otp = normalizePassphrase(passphrase) ?: return AuthResult.InvalidPassphrase
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL("$AUTH_BASE/login?otp=${encode(otp)}&user=${encode(u)}").openConnection() as HttpURLConnection).apply {
+            conn = openConn(URL("$AUTH_BASE/login?otp=${encode(otp)}&user=${encode(u)}")).apply {
                 requestMethod = "GET"
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
@@ -236,7 +236,7 @@ object DuckApi {
     private fun fetchAccessToken(loginToken: String): AuthResult {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(DASHBOARD).openConnection() as HttpURLConnection).apply {
+            conn = openConn(URL(DASHBOARD)).apply {
                 requestMethod = "GET"
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
@@ -270,7 +270,7 @@ object DuckApi {
     fun createAlias(token: String): CreateResult {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(BASE).openConnection() as HttpURLConnection).apply {
+            conn = openConn(URL(BASE)).apply {
                 requestMethod = "POST"
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
@@ -302,7 +302,7 @@ object DuckApi {
     fun checkToken(token: String): CheckResult {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL("$BASE?address=duckmail-connection-check").openConnection() as HttpURLConnection).apply {
+            conn = openConn(URL("$BASE?address=duckmail-connection-check")).apply {
                 requestMethod = "GET"
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
@@ -327,6 +327,9 @@ object DuckApi {
             runCatching { conn?.disconnect() }
         }
     }
+
+    private fun openConn(url: URL): HttpURLConnection =
+        NetProxyConfig.connect(url, NetProxyConfig.active())
 
     private fun readBody(conn: HttpURLConnection, code: Int): String {
         return runCatching {

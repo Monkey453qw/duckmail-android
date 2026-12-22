@@ -65,6 +65,7 @@ class MailboxActivity : Activity() {
     internal var draftHost: String = ""
     internal var draftPort: String = "993"
     internal var draftSecurity: String = "TLS"
+    internal var draftProxy: String = ""
     internal var draftUsername: String = ""
     internal var draftPassword: String = ""
     internal var setupShowPass: Boolean = false

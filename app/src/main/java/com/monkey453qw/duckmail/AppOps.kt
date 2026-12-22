@@ -18,6 +18,7 @@ class DuckMailApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        NetProxyConfig.init(this)
         graph = AppGraph(this)
     }
 }

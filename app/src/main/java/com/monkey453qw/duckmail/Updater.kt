@@ -311,7 +311,7 @@ class Updater(private val graph: AppGraph) {
     }
 
     private fun openConnection(url: String, connectMs: Int, readMs: Int): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
+        NetProxyConfig.connect(URL(url), NetProxyConfig.active()).apply {
             instanceFollowRedirects = true
             connectTimeout = connectMs
             readTimeout = readMs

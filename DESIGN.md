@@ -1,8 +1,9 @@
 # DuckMail — Design Specification
 
-Status: **implemented — v1.4.1 in this repository** (single-activity neumorphic UI per the
+Status: **implemented — v1.4.2 in this repository** (single-activity neumorphic UI per the
 approved prototype; see section 4A for the additional agreed behaviours and section 4B
-for the v1.4.0 read-only Mailbox; v1.4.1 adds strict TLS host name verification to IMAP).
+for the v1.4.0 read-only Mailbox; v1.4.1 adds strict TLS host name verification to IMAP;
+v1.4.2 adds HTTP proxy support for IMAP and API calls).
 Source of API facts: DuckDuckGo Android tag `5.308.0`
 (`https://github.com/duckduckgo/Android/archive/refs/tags/5.308.0.zip`).
 
@@ -55,7 +56,7 @@ like a password; if the app starts returning 401, repeat for a fresh token.
 |---|---|
 | Name | **DuckMail** |
 | Package | `com.monkey453qw.duckmail` |
-| Version | `1.4.1` (versionCode 7) |
+| Version | `1.4.2` (versionCode 8) |
 | minSdk | **31 (Android 12)** |
 | target / compile SDK | 34 |
 | ABI | none — pure Kotlin, no native `.so` → runs on **arm64-v8a** and all others |
