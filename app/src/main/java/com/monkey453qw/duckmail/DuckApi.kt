@@ -83,13 +83,12 @@ object DuckApi {
 
     /** Maps the POST /addresses response (status + body) to a typed result. Pure and testable. */
     fun mapCreateResponse(code: Int, body: String): CreateResult = when {
+        isLimitBody(body) || code == 429 -> CreateResult.LimitReached
+        code == 401 || code == 403 -> CreateResult.TokenRejected
         code in 200..299 -> {
             val prefix = parseCreatedAddress(body)
             if (prefix == null) CreateResult.Unexpected else CreateResult.Success("$prefix@duck.com")
         }
-        code == 401 || code == 403 -> CreateResult.TokenRejected
-        code == 429 -> CreateResult.LimitReached
-        isLimitBody(body) -> CreateResult.LimitReached
         else -> CreateResult.HttpError(code)
     }
 
@@ -183,12 +182,12 @@ object DuckApi {
     }
 
     fun mapLoginLinkResponse(code: Int, body: String): AuthResult = when {
+        body.contains("unrecognized_username", ignoreCase = true) ||
+            body.contains("invalid_username", ignoreCase = true) -> AuthResult.InvalidUsername
         code in 200..299 -> AuthResult.EmailSent
         code == 400 || code == 404 -> AuthResult.InvalidUsername
         code == 401 -> if (looksLikeAnomaly(body)) AuthResult.ExtraVerification else AuthResult.InvalidUsername
         code == 429 -> AuthResult.RateLimited
-        body.contains("unrecognized_username", ignoreCase = true) ||
-            body.contains("invalid_username", ignoreCase = true) -> AuthResult.InvalidUsername
         else -> AuthResult.HttpError(code)
     }
 
