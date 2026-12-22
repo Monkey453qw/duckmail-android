@@ -61,4 +61,38 @@ class DuckApiTest {
         assertNull(DuckApi.parseLoginInput("https://example.com/not-a-login-link", "janedoe"))
         assertNull(DuckApi.parseLoginInput("apple-river-cloud-stone", "ab"))
     }
+
+    @Test
+    fun mapsCreateResponsesIncludingMalformedAndRateLimits() {
+        assertEquals(CreateResult.Success("abc123@duck.com"), DuckApi.mapCreateResponse(200, "{\"address\":\"abc123\"}"))
+        assertEquals(CreateResult.Unexpected, DuckApi.mapCreateResponse(200, "{}"))
+        assertEquals(CreateResult.Unexpected, DuckApi.mapCreateResponse(200, "not json"))
+        assertEquals(CreateResult.Unexpected, DuckApi.mapCreateResponse(200, "{\"address\":\"\"}"))
+        assertEquals(CreateResult.Unexpected, DuckApi.mapCreateResponse(200, "{\"address\":\"bad prefix\"}"))
+        assertEquals(CreateResult.Unexpected, DuckApi.mapCreateResponse(200, "{\"address\":\"a@duck.com\"}"))
+        assertEquals(CreateResult.TokenRejected, DuckApi.mapCreateResponse(401, ""))
+        assertEquals(CreateResult.TokenRejected, DuckApi.mapCreateResponse(403, "{\"error\":\"forbidden\"}"))
+        assertEquals(CreateResult.LimitReached, DuckApi.mapCreateResponse(429, ""))
+        assertEquals(CreateResult.LimitReached, DuckApi.mapCreateResponse(400, "{\"error\":\"max_number_of_addresses_reached\"}"))
+        assertEquals(CreateResult.LimitReached, DuckApi.mapCreateResponse(200, "maximum of 30 addresses"))
+        assertEquals(CreateResult.HttpError(500), DuckApi.mapCreateResponse(500, "oops"))
+        assertEquals(CreateResult.HttpError(503), DuckApi.mapCreateResponse(503, "{}"))
+    }
+
+    @Test
+    fun parsesAuthResponsesAndAnomalyChallenges() {
+        assertEquals("login-token", DuckApi.parseLoginToken("{\"token\":\"login-token\"}"))
+        assertNull(DuckApi.parseLoginToken("{}"))
+        assertNull(DuckApi.parseLoginToken("garbage"))
+        assertEquals("access-token", DuckApi.parseDashboardAccessToken("{\"user\":{\"access_token\":\"access-token\"}}"))
+        assertNull(DuckApi.parseDashboardAccessToken("{\"user\":{}}"))
+        assertNull(DuckApi.parseDashboardAccessToken("[]"))
+        assertEquals(AuthResult.EmailSent, DuckApi.mapLoginLinkResponse(200, "{}"))
+        assertEquals(AuthResult.InvalidUsername, DuckApi.mapLoginLinkResponse(400, ""))
+        assertEquals(AuthResult.InvalidUsername, DuckApi.mapLoginLinkResponse(200, "{\"error\":\"unrecognized_username\"}"))
+        assertEquals(AuthResult.RateLimited, DuckApi.mapLoginLinkResponse(429, ""))
+        assertEquals(AuthResult.ExtraVerification, DuckApi.mapLoginLinkResponse(401, "{\"error\":\"anomaly_detected\"}"))
+        assertEquals(AuthResult.InvalidUsername, DuckApi.mapLoginLinkResponse(401, "{\"error\":\"invalid_username\"}"))
+        assertTrue(DuckApi.looksLikeAnomaly("captcha required"))
+    }
 }

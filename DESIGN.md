@@ -1,6 +1,6 @@
 # DuckMail — Design Specification
 
-Status: **implemented — v1.1.0 in this repository** (single-activity neumorphic UI per the
+Status: **implemented — v1.2.0 in this repository** (single-activity neumorphic UI per the
 approved prototype; see section 4A for the additional agreed behaviours).
 Source of API facts: DuckDuckGo Android tag `5.308.0`
 (`https://github.com/duckduckgo/Android/archive/refs/tags/5.308.0.zip`).
@@ -54,7 +54,7 @@ like a password; if the app starts returning 401, repeat for a fresh token.
 |---|---|
 | Name | **DuckMail** |
 | Package | `com.monkey453qw.duckmail` |
-| Version | `1.1.0` (versionCode 3) |
+| Version | `1.2.0` (versionCode 4) |
 | minSdk | **31 (Android 12)** |
 | target / compile SDK | 34 |
 | ABI | none — pure Kotlin, no native `.so` → runs on **arm64-v8a** and all others |
@@ -105,7 +105,7 @@ agreed neumorphic prototype and these additions:
 
 - **Screens**: `MainActivity` (single activity, all views built in code) hosts the top bar
   (brand → About, theme toggle, ⋯ menu), the setup panel (when no token is saved), the
-  daily usage card, the create button, banners, search, and the address list. Dialogs are
+  daily usage card, the floating + New pill, banners, search, and the address list. Dialogs are
   custom `Dialog` panels: create confirmation, self-cap, token add/change/remove, remove one,
   clear history, note editor, About, and Settings.
 - **Create is random**: each POST lets DuckDuckGo generate the address; no custom prefix
@@ -118,7 +118,7 @@ agreed neumorphic prototype and these additions:
     counted per local calendar day. Only 2xx with a non-blank `address` counts.
   - Usage card shows `used / self-cap · left`, progress bar, warning at ≤ 5 left, and
     "resets after local midnight".
-  - Self-cap setting `dailyCap` default 30, adjustable 1–30. At the cap the create button
+  - Self-cap setting `dailyCap` default 30, adjustable 1–30. At the cap the + New pill
     opens a dialog with "Create anyway" (up to DuckDuckGo's 30/day), "Raise self-cap in
     Settings", Cancel. At 30 local creations the button is disabled for the day.
   - `429` or body containing `max_number_of_addresses_reached` / `maximum of 30` stores
@@ -153,9 +153,36 @@ agreed neumorphic prototype and these additions:
   `SharedPreferences("duckmail_pools")`. Clear history clears only `.addresses` (keeps
   usage and lock state; Undo available briefly). Removing the token keeps the pool data so
   re-adding the same token restores it. No shared/embedded token or backend.
-- **Address list**: pinned first then newest; tap or copy button copies to clipboard (with
-  optional auto-clear after 30 s / 2 min), pin, remove (confirm optional, default off, with
-  Undo banner), long-press to add/edit a note (≤ 80 chars), search when > 3 addresses.
+- **Floating "+ New" pill (v1.2.0)**: the create button moved from the top of the screen
+  to a rounded neumorphic pill pinned to the bottom centre (`+ New` text only, no icon),
+  disabled when locked/in-flight and showing a spinner while creating. Content gets bottom
+  padding so the pill never covers the last card.
+- **Address list (v1.2.0)**: pinned first then newest. Each row is wrapped in
+  `SwipeActionRow`: **swipe right to pin/unpin**, **swipe left to remove from history**
+  (confirm optional, default off, with Undo banner). Per-row pin/copy/delete icons were
+  removed; tap copies to clipboard (optional auto-clear after 30 s / 2 min), long-press
+  opens the styled address-actions panel (copy, note, pin/unpin, remove). Search when
+  > 3 addresses.
+- **Styled menus (v1.2.0)**: the ⋯ overflow menu is a neumorphic panel built with the same
+  `showPanel`/`NeuButton` components as the other dialogs instead of the system `PopupMenu`.
+- **Lifecycle-independent creation (v1.2.0)**: `AppGraph` (owned by `DuckMailApp`) holds
+  `CreationManager`, `AuthManager`, the single-thread executors and the `AddressStore`.
+  `CreationManager` runs the single POST, persists the address + usage synchronously
+  (`commit()`) and delivers the outcome to the attached Activity; if none is attached
+  (rotation, background, recreation) the outcome is queued and delivered on the next
+  attach. `performCreate` refuses a second POST while one is in flight. No automatic retry
+  of the POST after process death.
+- **Verify-before-save tokens (v1.2.0)**: `AuthManager` checks a candidate token with the
+  non-destructive GET first; only `Valid` results are encrypted and committed via
+  `TokenStore.save` (which returns `Boolean`). Rejected tokens are never saved and the
+  existing working token/pool stays active. If verification is impossible (network, 429,
+  HTTP error) the token is not saved and the banner offers an explicit "Save anyway".
+- **Persistence checks (v1.2.0)**: `AddressStore` writes and `TokenStore` writes use
+  `commit()` and return success; pin/delete/note/clear-history/reveal-error paths revert
+  in-memory changes and show an error banner when a write fails.
+- **Contrast (v1.2.0)**: dark `inkMuted` `#808A9D`, light `inkMuted` `#666D7B`, plus
+  `accentText` and adjusted light accent/danger so normal text meets WCAG AA 4.5:1 in both
+  themes; `PaletteContrastTest` enforces the ratios.
 - **Settings**: theme Light/Dark, high contrast, text size (Compact/Default/Large), confirm
   before creating, auto-copy new address, clipboard clear timer, daily self-cap stepper,
   confirm before deleting one address, clear history, change/remove token.
@@ -218,10 +245,21 @@ agreed neumorphic prototype and these additions:
    `https://github.com/Monkey453qw/duckmail-android/releases/latest/download/DuckMail.apk`
 4. `permissions: contents: write`.
 
-**Signing:** a release keystore `keystore/duckmail-release.p12` (PKCS12, generated
-with `openssl`, random password kept in the repo) is committed. It's a personal
-app on a public repo, and a fixed key means every new build installs as an update
-over the old one (no uninstall needed). Documented in the README.
+**Signing (v1.2.0, rotated):** the original `keystore/duckmail-release.p12` and its
+hardcoded password were removed from the repository after audit finding RS-SEC-001 and
+are treated as compromised. A new PKCS12 key lives only in GitHub Actions secrets
+(`DUCKMAIL_KEYSTORE_BASE64`, `DUCKMAIL_KEYSTORE_PASSWORD`, `DUCKMAIL_KEY_ALIAS`,
+`DUCKMAIL_KEY_PASSWORD`). CI decodes it to a temporary file, Gradle reads `DUCKMAIL_*`
+environment variables (release builds fail when signing is not configured), and the file
+is deleted afterwards. Because the key changed, v1.2.0 requires a one-time
+uninstall/reinstall over v1.0.x/v1.1.0; later builds update normally.
+
+**CI hardening (v1.2.0):** third-party Actions pinned to full commit SHAs; workflow-level
+`contents: read` with write permission only on the publish job; `build` runs unit tests,
+Android Lint (`abortOnError = true`), signed `assembleRelease`, `apksigner verify` and
+writes `DuckMail.apk.sha256`; `publish` checks the checksum before updating the `latest`
+release and only runs on `main`/manual dispatch. Gradle wrapper has
+`distributionSha256Sum`.
 
 ## 8. Files to be created
 

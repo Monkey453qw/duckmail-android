@@ -9,7 +9,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
-import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -29,9 +28,6 @@ import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
 enum class Tone { OK, WARN, ERROR, INFO }
 
@@ -46,12 +42,19 @@ data class Banner(
 
 class MainActivity : Activity() {
 
+    internal lateinit var graph: AppGraph
     internal lateinit var prefs: Prefs
     internal lateinit var store: AddressStore
     internal lateinit var tokenStore: TokenStore
     internal lateinit var palette: Palette
-    internal val io: ExecutorService = Executors.newSingleThreadExecutor()
-    internal val main = Handler(Looper.getMainLooper())
+    internal val main: Handler get() = graph.main
+    internal val io get() = graph.io
+    internal val creation get() = graph.creation
+    internal val auth get() = graph.auth
+
+    internal var alive: Boolean = false
+    internal var creationListener: ((CreationOutcome) -> Unit)? = null
+    internal var authListener: ((TokenSaveResult) -> Unit)? = null
 
     internal var root: FrameLayout? = null
     internal var scroll: ScrollView? = null
@@ -65,7 +68,7 @@ class MainActivity : Activity() {
     internal var poolId: String? = null
     internal var entries: MutableList<AliasEntry> = mutableListOf()
     internal var searchQuery: String = ""
-    internal var inFlight: Boolean = false
+    internal val inFlight: Boolean get() = graph.creation.isInFlight
     internal var banner: Banner? = null
     internal var bannerCounter: Int = 0
 
@@ -79,21 +82,36 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs = Prefs(this)
-        store = AddressStore(this)
-        tokenStore = TokenStore(this)
+        val app = application as DuckMailApp
+        graph = app.graph
+        prefs = graph.prefs
+        store = graph.store
+        tokenStore = graph.tokenStore
+        alive = true
         root = FrameLayout(this)
         setContentView(root)
         applyPalette()
         val tok = tokenStore.load()
         if (tok != null) switchPool(tok)
         render()
+        val cl: (CreationOutcome) -> Unit = { outcome ->
+            if (!alive || isFinishing || isDestroyed) creation.requeue(outcome) else onCreationOutcome(outcome)
+        }
+        creationListener = cl
+        creation.attach(cl)
+        val al: (TokenSaveResult) -> Unit = { res ->
+            if (!alive || isFinishing || isDestroyed) auth.requeue(res) else onTokenCheckResult(res)
+        }
+        authListener = al
+        auth.attach(al)
     }
 
     override fun onDestroy() {
-        super.onDestroy()
+        alive = false
+        creationListener?.let { creation.detach(it) }
+        authListener?.let { auth.detach(it) }
         main.removeCallbacksAndMessages(null)
-        io.shutdownNow()
+        super.onDestroy()
     }
 
     internal fun tsp(v: Float): Float = v * prefs.textScale
@@ -167,7 +185,8 @@ class MainActivity : Activity() {
         scroll = sv
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         sv.addView(col, FrameLayout.LayoutParams(MP, WC))
-        col.setPadding(dpi(18), dpi(8), dpi(18), dpi(28))
+        val authPresent = token != null && poolId != null
+        col.setPadding(dpi(18), dpi(8), dpi(18), if (authPresent) dpi(104) else dpi(28))
 
         col.addView(buildTopBar(), llp(MP, WC))
 
@@ -180,29 +199,6 @@ class MainActivity : Activity() {
 
         col.addView(buildLimitCard(), llp(MP, WC, top = 18))
         banner?.let { b -> col.addView(buildBanner(b), llp(MP, WC, top = 14)) }
-
-        val count = todayCount()
-        val locked = isServerLocked()
-        val disabled = inFlight || locked || count >= 30
-        val label = when {
-            inFlight -> "Creating…"
-            disabled -> "Daily limit reached"
-            else -> "Create new @duck.com address"
-        }
-        val createBtn = NeuButton(
-            this, label, p, BtnStyle.PRIMARY, 64, 24f,
-            iconRes = if (disabled || inFlight) null else R.drawable.ic_plus,
-            textScale = prefs.textScale,
-        ) { onPrimaryClick() }
-        createBtn.isEnabled = !disabled
-        if (inFlight) createBtn.setLoading(true, "Creating…")
-        col.addView(createBtn, llp(MP, dpi(64), top = 16))
-        if (disabled) {
-            col.addView(
-                t("Resets after local midnight.", 12f, p.inkMuted).apply { gravity = Gravity.CENTER },
-                llp(MP, WC, top = 8),
-            )
-        }
 
         if (entries.size > 3 || searchQuery.isNotEmpty()) {
             col.addView(buildSearchField(), llp(MP, WC, top = 18))
@@ -218,10 +214,14 @@ class MainActivity : Activity() {
 
         if (entries.isNotEmpty()) {
             col.addView(
-                t("Tap an address to copy · long-press to add a note", 11.5f, p.inkMuted).apply {
+                t(
+                    "Tap to copy · swipe right to pin · swipe left to remove · long-press for more",
+                    11.5f, p.inkMuted,
+                ).apply {
                     gravity = Gravity.CENTER
+                    setLineSpacing(dpi(2).toFloat(), 1f)
                 },
-                llp(MP, WC, top = 4),
+                llp(MP, WC, top = 8),
             )
         }
         col.addView(
@@ -230,6 +230,27 @@ class MainActivity : Activity() {
                 setLineSpacing(dpi(2).toFloat(), 1f)
             },
             llp(MP, WC, top = 14),
+        )
+
+        // Floating "+ New" pill anchored to the bottom of the screen.
+        val count = todayCount()
+        val locked = isServerLocked()
+        val fabLocked = locked || count >= 30
+        val fab = NeuButton(
+            this, "+ New", p, BtnStyle.PRIMARY, 58, 29f, textScale = prefs.textScale,
+        ) { onPrimaryClick() }
+        fab.contentDescription = when {
+            inFlight -> "Creating a new address"
+            fabLocked -> "+ New — daily limit reached"
+            else -> "+ New — create a new private @duck.com address"
+        }
+        fab.isEnabled = !(inFlight || fabLocked)
+        if (inFlight) fab.setLoading(true, "Creating…")
+        r.addView(
+            fab,
+            FrameLayout.LayoutParams(dpi(150), dpi(60), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dpi(18)
+            },
         )
 
         sv.post {
@@ -298,7 +319,7 @@ class MainActivity : Activity() {
             this, p, R.drawable.ic_dots, "More options", 42, 19,
             fill = p.bgSurface, tint = p.inkSecondary, shadowDp = 3.5f,
         ) {}
-        moreBtn.setOnClickListener { showMenu(moreBtn) }
+        moreBtn.setOnClickListener { showMenu() }
         top.addView(moreBtn, LinearLayout.LayoutParams(dpi(42), dpi(42)).apply { marginEnd = dpi(4) })
         return top
     }
@@ -441,7 +462,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(0, WC, 1f).apply { marginStart = dpi(8); marginEnd = dpi(6) },
                 )
                 if (count < 30) {
-                    val tryTv = t("Try anyway", 12.5f, p.accent, sansBold).apply {
+                    val tryTv = t("Try anyway", 12.5f, p.accentText, sansBold).apply {
                         setPadding(dpi(6), dpi(6), dpi(6), dpi(6))
                         background = selectableBackground()
                         isClickable = true
@@ -458,7 +479,7 @@ class MainActivity : Activity() {
                 val msg = if (cap >= 30) {
                     "Daily limit reached — resets after midnight."
                 } else {
-                    "Self-cap reached — tap Create to go beyond it (up to 30/day)."
+                    "Self-cap reached — tap + New to go beyond it (up to 30/day)."
                 }
                 col.addView(t(msg, 12.5f, p.danger, sansMedium), llp(MP, WC, top = 12))
             }
@@ -494,7 +515,7 @@ class MainActivity : Activity() {
             Tone.OK -> { fill = p.okSoft; fg = p.ok }
             Tone.WARN -> { fill = p.warnSoft; fg = p.warn }
             Tone.ERROR -> { fill = p.dangerSoft; fg = p.danger }
-            Tone.INFO -> { fill = p.accentSoft; fg = if (p.dark) p.accentBright else p.accent }
+            Tone.INFO -> { fill = p.accentSoft; fg = p.accentText }
         }
         val card = NeuBox(this, fill, p.neuLight, p.neuDark, 18f, shadowDp = 2.5f)
         card.setContentPadding(14, 12, 10, 12)
@@ -608,7 +629,7 @@ class MainActivity : Activity() {
         val sub = if (searching) {
             "Try a different search."
         } else {
-            "Tap the button above to create your first private @duck.com address."
+            "Tap + New below to create your first private @duck.com address."
         }
         col.addView(
             t(sub, 13f, p.inkSecondary).apply {
@@ -623,8 +644,10 @@ class MainActivity : Activity() {
     internal fun buildAddressRow(e: AliasEntry): View {
         val p = palette
         val card = NeuBox(this, p.bgSurface, p.neuLight, p.neuDark, 20f, shadowDp = 4f, pressOverlay = true)
-        card.setContentPadding(14, 12, 8, 12)
-        card.contentDescription = "Address ${e.address}. Tap to copy, long press to add a note."
+        card.setContentPadding(14, 12, 16, 12)
+        val actionHint = if (e.pinned) "unpin" else "pin"
+        card.contentDescription =
+            "Address ${e.address}. Tap to copy, swipe right to $actionHint, swipe left to remove, long-press for more actions."
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -632,46 +655,45 @@ class MainActivity : Activity() {
         card.addView(row, FrameLayout.LayoutParams(MP, WC))
 
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val addr = t(e.address, 13f, p.ink, monoBold).apply {
+        val addr = t(e.address, 13.5f, p.ink, monoBold).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         texts.addView(addr)
         val date = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()).format(Date(e.createdAt))
-        val meta = if (e.note.isBlank()) date else "$date · ${e.note}"
-        val metaTv = t(meta, 11.5f, if (e.note.isBlank()) p.inkMuted else p.inkSecondary).apply {
+        val meta = buildString {
+            if (e.pinned) append("Pinned · ")
+            append(date)
+            if (e.note.isNotBlank()) append(" · ${e.note}")
+        }
+        val metaColor = when {
+            e.pinned -> p.accentText
+            e.note.isBlank() -> p.inkMuted
+            else -> p.inkSecondary
+        }
+        val metaTv = t(meta, 11.5f, metaColor).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         texts.addView(metaTv, llp(MP, WC, top = 4))
         row.addView(texts, LinearLayout.LayoutParams(0, WC, 1f))
 
-        val pin = NeuIconButton(
-            this, p, R.drawable.ic_pin, if (e.pinned) "Unpin address" else "Pin address", 36, 16,
-            fill = if (e.pinned) p.accentSoft else p.bgSurface,
-            tint = if (e.pinned) p.accent else p.inkMuted,
-            shadowDp = 2.2f,
-        ) { togglePin(e.id) }
-        row.addView(pin, LinearLayout.LayoutParams(dpi(36), dpi(36)).apply { marginStart = dpi(4) })
-
-        val copy = NeuIconButton(
-            this, p, R.drawable.ic_copy, "Copy address", 38, 17,
-            fill = p.accent, tint = p.accentInk, shadowDp = 3f,
-        ) { copyEntry(e) }
-        row.addView(copy, LinearLayout.LayoutParams(dpi(38), dpi(38)).apply { marginStart = dpi(4) })
-
-        val del = NeuIconButton(
-            this, p, R.drawable.ic_trash, "Remove from history", 36, 16,
-            fill = p.bgSurface, tint = p.inkMuted, shadowDp = 2.2f,
-        ) { requestDelete(e) }
-        row.addView(del, LinearLayout.LayoutParams(dpi(36), dpi(36)).apply { marginStart = dpi(2) })
-
         card.setOnClickListener { copyEntry(e) }
         card.setOnLongClickListener {
-            showNoteDialog(e)
+            showEntryActions(e)
             true
         }
-        return card
+        return SwipeActionRow(
+            context = this,
+            pal = p,
+            card = card,
+            leftLabel = if (e.pinned) "Unpin" else "Pin",
+            rightLabel = "Remove",
+            labelSp = 13f * prefs.textScale,
+            reducedMotion = prefs.reducedMotion,
+            onSwipeRight = { togglePin(e.id) },
+            onSwipeLeft = { requestDelete(e) },
+        )
     }
 
     internal fun field(child: View, heightDp: Int = 54, padH: Int = 14, padV: Int = 0): NeuBox {
@@ -774,9 +796,14 @@ class MainActivity : Activity() {
         val pid = poolId ?: return
         val idx = entries.indexOfFirst { it.id == id }
         if (idx < 0) return
-        entries[idx] = entries[idx].copy(pinned = !entries[idx].pinned)
-        store.saveEntries(pid, entries)
-        render()
+        val before = entries[idx]
+        entries[idx] = before.copy(pinned = !before.pinned)
+        if (store.saveEntries(pid, entries)) {
+            render()
+        } else {
+            entries[idx] = before
+            showBannerAndRender(Banner("Couldn't save the change to this phone. Try again.", Tone.ERROR, autoDismiss = false))
+        }
     }
 
     internal fun requestDelete(e: AliasEntry) {
@@ -788,11 +815,18 @@ class MainActivity : Activity() {
         val idx = entries.indexOfFirst { it.id == id }
         if (idx < 0) return
         val removed = entries.removeAt(idx)
-        store.saveEntries(pid, entries)
+        if (!store.saveEntries(pid, entries)) {
+            entries.add(idx.coerceIn(0, entries.size), removed)
+            showBannerAndRender(Banner("Couldn't save the change to this phone, so the address wasn't removed.", Tone.ERROR, autoDismiss = false))
+            return
+        }
         showBanner(Banner("Removed ${removed.address}", Tone.INFO, actionLabel = "Undo", action = {
             if (poolId == pid && entries.none { it.id == removed.id }) {
                 entries.add(idx.coerceIn(0, entries.size), removed)
-                store.saveEntries(pid, entries)
+                if (!store.saveEntries(pid, entries)) {
+                    entries.remove(removed)
+                    showBannerAndRender(Banner("Couldn't undo — storage write failed.", Tone.ERROR, autoDismiss = false))
+                }
             }
         }))
         render()
@@ -807,13 +841,20 @@ class MainActivity : Activity() {
         val pid = poolId ?: return
         val snap = entries.toList()
         entries.clear()
-        store.saveEntries(pid, entries)
+        if (!store.saveEntries(pid, entries)) {
+            entries.addAll(snap)
+            showBannerAndRender(Banner("Couldn't clear history — storage write failed. Nothing was removed.", Tone.ERROR, autoDismiss = false))
+            return
+        }
         searchQuery = ""
         showBanner(Banner("History cleared. Today's usage count is kept.", Tone.OK, actionLabel = "Undo", action = {
             if (poolId == pid) {
                 entries.clear()
                 entries.addAll(snap)
-                store.saveEntries(pid, entries)
+                if (!store.saveEntries(pid, entries)) {
+                    entries.clear()
+                    showBannerAndRender(Banner("Couldn't restore the previous history.", Tone.ERROR, autoDismiss = false))
+                }
             }
         }))
         render()
@@ -823,9 +864,14 @@ class MainActivity : Activity() {
         val pid = poolId ?: return
         val idx = entries.indexOfFirst { it.id == id }
         if (idx < 0) return
-        entries[idx] = entries[idx].copy(note = raw.trim().take(80))
-        store.saveEntries(pid, entries)
-        render()
+        val before = entries[idx]
+        entries[idx] = before.copy(note = raw.trim().take(80))
+        if (store.saveEntries(pid, entries)) {
+            render()
+        } else {
+            entries[idx] = before
+            showBannerAndRender(Banner("Couldn't save the note to this phone. Try again.", Tone.ERROR, autoDismiss = false))
+        }
     }
 
     // ------------------------------------------------------------ external apps
@@ -859,10 +905,61 @@ class MainActivity : Activity() {
         }
     }
 
-    internal fun saveTokenAndCheck(tok: String) {
-        val same = tok == token
-        val saved = runCatching { tokenStore.save(tok) }.isSuccess
-        if (!saved) {
+    internal fun saveTokenAndCheck(tokRaw: String) {
+        val tok = DuckApi.normalizeToken(tokRaw)
+        banner = Banner("Checking your token before saving…", Tone.INFO, autoDismiss = false, id = ++bannerCounter)
+        main.removeCallbacks(bannerDismissRunnable)
+        render()
+        auth.verifyAndSave(tok)
+    }
+
+    internal fun onTokenCheckResult(res: TokenSaveResult) {
+        when (res) {
+            is TokenSaveResult.Saved -> {
+                if (token != res.token) switchPool(res.token)
+                searchQuery = ""
+                banner = null
+                showBannerAndRender(Banner("Connected — token verified and saved.", Tone.OK))
+            }
+            is TokenSaveResult.Rejected -> {
+                val extra = if (token != null) " Your previous connection is unchanged." else ""
+                showBannerAndRender(
+                    Banner(
+                        "DuckDuckGo rejected that token, so it wasn't saved.$extra",
+                        Tone.ERROR,
+                        actionLabel = "Try again",
+                        action = { showTokenDialog() },
+                        autoDismiss = false,
+                    ),
+                )
+            }
+            is TokenSaveResult.StoreFailed -> showBannerAndRender(
+                Banner(
+                    "The token works, but it couldn't be stored securely on this phone. Nothing was changed.",
+                    Tone.ERROR,
+                    autoDismiss = false,
+                ),
+            )
+            is TokenSaveResult.Busy -> showBannerAndRender(
+                Banner("Already checking a token — please wait a moment.", Tone.INFO),
+            )
+            is TokenSaveResult.Unverified -> {
+                val extra = if (token != null) " Your previous connection is unchanged." else ""
+                showBannerAndRender(
+                    Banner(
+                        "Token not verified (${res.reason}), so it wasn't saved.$extra",
+                        Tone.ERROR,
+                        actionLabel = "Save anyway",
+                        action = { forceSaveToken(res.token) },
+                        autoDismiss = false,
+                    ),
+                )
+            }
+        }
+    }
+
+    internal fun forceSaveToken(tok: String) {
+        if (!auth.saveUnverified(tok)) {
             showBannerAndRender(
                 Banner(
                     "Couldn't store the token securely on this phone. Try again, or check that the device has a working lock screen/keystore.",
@@ -872,40 +969,9 @@ class MainActivity : Activity() {
             )
             return
         }
-        if (!same) switchPool(tok)
+        if (token != tok) switchPool(tok)
         searchQuery = ""
-        inFlight = false
-        banner = Banner("Checking your token…", Tone.INFO, autoDismiss = false, id = ++bannerCounter)
-        main.removeCallbacks(bannerDismissRunnable)
-        render()
-        io.execute {
-            val res = DuckApi.checkToken(tok)
-            main.post {
-                if (isFinishing || isDestroyed) return@post
-                if (token != tok) return@post
-                when (res) {
-                    CheckResult.Valid -> showBannerAndRender(Banner("Connected — your token works.", Tone.OK))
-                    CheckResult.Rejected -> showBannerAndRender(
-                        Banner(
-                            "DuckDuckGo rejected this token. Copy the full Authorization header value and try again.",
-                            Tone.ERROR,
-                            actionLabel = "Change token",
-                            action = { showTokenDialog() },
-                            autoDismiss = false,
-                        ),
-                    )
-                    CheckResult.RateLimited -> showBannerAndRender(
-                        Banner("Token saved. DuckDuckGo is rate-limiting right now, so it couldn't be verified.", Tone.INFO),
-                    )
-                    CheckResult.NetworkError -> showBannerAndRender(
-                        Banner("Token saved. Couldn't reach DuckDuckGo to verify it.", Tone.INFO),
-                    )
-                    is CheckResult.HttpError -> showBannerAndRender(
-                        Banner("Token saved, but verification returned HTTP ${res.code}.", Tone.INFO),
-                    )
-                }
-            }
-        }
+        showBannerAndRender(Banner("Token saved without verification. DuckMail will use it for the next request.", Tone.INFO))
     }
 
     // ---------------------------------------------------------------- creation
@@ -929,49 +995,61 @@ class MainActivity : Activity() {
         val count = todayCount()
         if (count >= 30) return
         if (!force && (isServerLocked() || count >= prefs.dailyCap)) return
-        inFlight = true
         banner = null
         main.removeCallbacks(bannerDismissRunnable)
-        render()
-        io.execute {
-            val res = DuckApi.createAlias(tok)
-            main.post {
-                if (isFinishing || isDestroyed) return@post
-                onCreated(tok, pid, res)
-            }
-        }
+        if (creation.submit(tok, pid)) render()
     }
 
-    internal fun onCreated(tokUsed: String, pidUsed: String, res: CreateResult) {
-        inFlight = false
+    internal fun onCreationOutcome(outcome: CreationOutcome) {
+        val tokUsed = outcome.tokenUsed
+        val pidUsed = outcome.poolId
+        val res = outcome.result
         val poolMatches = token == tokUsed && poolId == pidUsed
         if (res is CreateResult.Success) {
-            // Record the address even if the user switched or removed the token mid-flight:
-            // the creation already consumed one of DuckDuckGo's daily slots.
-            val entry = AliasEntry(UUID.randomUUID().toString(), res.address, "", System.currentTimeMillis(), 0, false)
-            val list = if (poolMatches) entries else store.loadEntries(pidUsed)
-            list.add(0, entry)
-            store.saveEntries(pidUsed, list)
-            store.addUsage(pidUsed)
-            store.clearServerLimit(pidUsed)
+            val entry = outcome.entry ?: return
             if (poolMatches) {
-                entries = list
-                if (prefs.autoCopy) copyToClipboard(res.address)
-                searchQuery = ""
-                val msg = if (prefs.autoCopy) {
-                    "New address created and copied: ${res.address}"
-                } else {
-                    "New address created: ${res.address}"
+                val loaded = store.loadEntries(pidUsed)
+                if (!outcome.persisted && loaded.none { it.id == entry.id }) {
+                    loaded.add(0, entry)
                 }
-                showBanner(Banner(msg, Tone.OK))
+                entries = loaded
+                searchQuery = ""
+                if (outcome.persisted) {
+                    if (prefs.autoCopy) copyToClipboard(res.address)
+                    val msg = if (prefs.autoCopy) {
+                        "New address created and copied: ${res.address}"
+                    } else {
+                        "New address created: ${res.address}"
+                    }
+                    showBanner(Banner(msg, Tone.OK))
+                } else {
+                    showBanner(
+                        Banner(
+                            "Created ${res.address}, but it couldn't be saved to this phone's storage. " +
+                                "Copy it now — it will be lost when the app closes.",
+                            Tone.ERROR,
+                            autoDismiss = false,
+                        ),
+                    )
+                }
                 render(scrollToHeader = true)
             } else {
-                showBannerAndRender(
-                    Banner(
-                        "An address created with the previous token was saved to that token's history: ${res.address}",
-                        Tone.INFO,
-                    ),
-                )
+                if (outcome.persisted) {
+                    showBannerAndRender(
+                        Banner(
+                            "An address created with the previous token was saved to that token's history: ${res.address}",
+                            Tone.INFO,
+                        ),
+                    )
+                } else {
+                    showBannerAndRender(
+                        Banner(
+                            "An address (${res.address}) was created with the previous token but couldn't be saved to storage.",
+                            Tone.ERROR,
+                            autoDismiss = false,
+                        ),
+                    )
+                }
             }
             return
         }
@@ -983,7 +1061,7 @@ class MainActivity : Activity() {
             CreateResult.TokenRejected -> {
                 showBannerAndRender(
                     Banner(
-                        "Your DuckDuckGo token was rejected or expired. Paste a fresh Authorization value to continue.",
+                        "Your DuckDuckGo token was rejected or expired. Sign in again or paste a fresh Authorization value to continue.",
                         Tone.ERROR,
                         actionLabel = "Change token",
                         action = { showTokenDialog() },
@@ -992,7 +1070,6 @@ class MainActivity : Activity() {
                 )
             }
             CreateResult.LimitReached -> {
-                store.setServerLimitDay(pidUsed, store.dayKey())
                 showBannerAndRender(
                     Banner(
                         "DuckDuckGo says this account has reached its 30-address daily limit. Try again after midnight, or use Try anyway to check.",
@@ -1003,7 +1080,7 @@ class MainActivity : Activity() {
             }
             is CreateResult.HttpError -> {
                 showBannerAndRender(
-                    Banner("Server error (HTTP ${res.code}). Nothing was created — try again in a moment.", Tone.ERROR, autoDismiss = false),
+                    Banner("Server error (HTTP ${res.code}). Nothing was added to your list — try again in a moment.", Tone.ERROR, autoDismiss = false),
                 )
             }
             CreateResult.NetworkError -> {

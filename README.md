@@ -24,7 +24,14 @@ Builds are produced by GitHub Actions and attached to the rolling `latest` relea
 **https://github.com/Monkey453qw/duckmail-android/releases/latest/download/DuckMail.apk**
 
 On your phone, open the link in a browser and allow installing unknown apps for that
-browser when prompted. Updates install over the old version (same signing key).
+browser when prompted.
+
+> **Signing key change (v1.2.0):** the original signing key was committed to this public
+> repository and is treated as compromised. It has been removed and replaced with a new key
+> held only in GitHub Actions secrets. Builds from v1.2.0 onward install normally over each
+> other, but **one-time** they will not install over v1.0.x/v1.1.0: uninstall the old app
+> first (its local history is removed with it) and then install v1.2.0. Each release also
+> publishes `DuckMail.apk.sha256`; check it with any SHA-256 tool before installing.
 
 ## Creating your account and signing in (phone only)
 
@@ -75,19 +82,28 @@ your Duck Address to get a fresh token.
   address.
 - **Today's usage card**: shows `used / self-cap · left`, a progress bar, a warning when
   ≤ 5 remain, and locks for the day if DuckDuckGo reports its 30/day limit.
-- **Create new @duck.com address**: DuckDuckGo generates a random address (custom prefixes
-  are only offered once at signup). Asks for confirmation by default, with a
-  "Don't ask again" switch.
+- **Create new @duck.com address**: the floating **+ New** pill at the bottom of the
+  screen asks DuckDuckGo for a random address (custom prefixes are only offered once at
+  signup). Asks for confirmation by default, with a "Don't ask again" switch.
 - **Self-cap**: default 30/day; adjustable 1–30 in Settings. Reaching it offers
   "Create anyway" (up to DuckDuckGo's 30/day limit).
 - **Address rows**: tap to copy (optional clipboard auto-clear after 30 s or 2 min),
-  copy button, pin, remove from history, long-press to add/edit a note.
+  **swipe right to pin/unpin**, **swipe left to remove from history**, long-press for the
+  full styled action sheet (copy, note, pin, remove). The ⋯ menu and every dialog use the
+  same neumorphic styling as the rest of the app.
 - **Search** appears once you have more than three addresses.
 - **Clear history**: confirmation dialog; clears only the local list, keeps today's usage
   count, and offers Undo for a few seconds. Addresses stay active at DuckDuckGo.
 - **Settings** (⋯ menu): theme, high contrast, text size, confirmation prompts,
   auto-copy, clipboard timer, daily self-cap, single-delete confirmation, clear history,
   change/remove token (sign in with Duck Address or paste manually).
+- **Token safety**: a pasted/signed-in token is verified first and only saved if
+  DuckDuckGo accepts it. A rejected token never replaces a working one; if verification
+  is impossible (e.g. offline) the current token stays until you explicitly choose
+  "Save anyway".
+- **Creation survives rotation**: the create request runs in an application-scoped
+  manager, not the Activity, and its result is saved to the right account pool even if
+  the screen was recreated or the token was switched mid-request.
 - **Phone-only sign-in**: "Sign in with Duck Address" emails a one-time passphrase and
   exchanges it for the token directly with DuckDuckGo; no computer or third-party site.
 - **Per-token storage**: history and daily usage are namespaced by a hash of the token, so
@@ -101,6 +117,11 @@ your Duck Address to get a fresh token.
   username is only chosen once at signup).
 - No remote deletion (the source has no delete endpoint; only pause/resume on the website).
 - No auto-retries on create (each POST would burn a new address).
+- **No inbox / received-mail storage**: DuckDuckGo Email Protection only forwards mail to
+  your real inbox and exposes no API for reading messages delivered to `@duck.com`
+  aliases, and DuckMail has no server or mail client. Storing received mail on the phone
+  would require connecting to your real inbox (IMAP) or a backend, which this local-only
+  app does not do.
 - No telemetry, no token logging, no cloud backup (`allowBackup=false`, backup rules exclude
   preferences), no shared/pooled token or backend.
 
@@ -113,25 +134,38 @@ your Duck Address to get a fresh token.
 
 ## Building
 
-The included workflow (`.github/workflows/build.yml`) runs on `ubuntu-latest` with Temurin
-JDK 17, Android SDK platform 34 + build-tools 34.0.0, and Gradle 8.7 (AGP 8.5.2, Kotlin
-1.9.24), builds `assembleRelease`, uploads the APK artifact, and refreshes the `latest`
-release asset `DuckMail.apk`. Push to `main` (or run the workflow manually) to rebuild.
+The workflow (`.github/workflows/build.yml`) runs on `ubuntu-latest` with Temurin JDK 17,
+Android SDK platform 34 + build-tools 34.0.0, and Gradle 8.7 (AGP 8.5.2, Kotlin 1.9.24).
+Push to `main` (or run the workflow manually) to rebuild. It is split into two jobs:
 
-**Signing:** the release build is signed with `keystore/duckmail-release.p12` (PKCS12,
-alias `duckmail`); its password is in `app/build.gradle.kts`. This is a personal app on a
-public repo — the fixed key keeps updates installing cleanly over older versions. If you
-fork and publish your own builds, generate your own keystore.
+1. **build** (read-only token): unit + Robolectric tests, Android Lint (`lintDebug`,
+   errors fail the build), signed `assembleRelease`, `apksigner verify`, SHA-256 checksum.
+   Nothing is published if tests or lint fail.
+2. **publish** (write token, main/manual only): downloads the artifact, verifies the
+   SHA-256 checksum, and updates the rolling `latest` release with `DuckMail.apk` and
+   `DuckMail.apk.sha256`.
+
+Third-party Actions are pinned to full commit SHAs, the Gradle wrapper distribution is
+pinned by `distributionSha256Sum`, and `keystore/` is ignored by git.
+
+**Signing:** no keystore or password is stored in this repository. CI decodes the PKCS12
+keystore from the repository secret `DUCKMAIL_KEYSTORE_BASE64` (plus
+`DUCKMAIL_KEYSTORE_PASSWORD`, `DUCKMAIL_KEY_ALIAS`, `DUCKMAIL_KEY_PASSWORD`) into a
+temporary file, passes it to Gradle through `DUCKMAIL_*` environment variables, and deletes
+the file afterwards. Release builds fail if signing is not configured. Forks must provide
+their own secrets and key.
 
 ## Storage & security
 
 - Token: encrypted with AES-256-GCM using a non-exportable Android Keystore key
   (`duckmail_token_key`) and stored in private `SharedPreferences("duckmail_secure")`.
   Decryption failure (e.g. backup restore) wipes the ciphertext and treats the token as
-  missing.
+  missing. Writes use `commit()` and their result is checked; a failed save never
+  silently replaces a working token.
 - Addresses and usage: private `SharedPreferences("duckmail_pools")`, keys
   `pool.<hash>.addresses`, `pool.<hash>.usage`, `pool.<hash>.limitDay`. The raw token is
-  never used as a storage key.
+  never used as a storage key. Writes use `commit()`; if a save fails the UI reports it
+  instead of claiming the change was saved.
 - Only permission: `INTERNET` (plus `ACCESS_NETWORK_STATE`). HTTPS only, cleartext
   disabled, no logs of token or API responses.
 

@@ -12,7 +12,9 @@ import android.graphics.drawable.Drawable
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT as MP
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT as WC
@@ -22,6 +24,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import kotlin.math.abs
 
 fun Context.llp(
     w: Int = MP,
@@ -160,7 +163,7 @@ class NeuButton(
                 light = pal.neuLight; dark = pal.neuDark
             }
             BtnStyle.GHOST -> {
-                fill = Color.TRANSPARENT; grad = null; fg = pal.accent
+                fill = Color.TRANSPARENT; grad = null; fg = pal.accentText
                 light = Color.TRANSPARENT; dark = Color.TRANSPARENT
             }
         }
@@ -422,4 +425,150 @@ fun Context.mkEditText(
         et.maxLines = 1
     }
     return et
+}
+
+
+/**
+ * Wraps an address card with swipe actions (neumorphic row surface):
+ * swipe right reveals the left action ("Pin"/"Unpin"), swipe left reveals the right action
+ * ("Remove"). Vertical scrolling is left to the parent; actions fire only past a threshold.
+ */
+class SwipeActionRow(
+    context: Context,
+    private val pal: Palette,
+    card: View,
+    private val leftLabel: String,
+    private val rightLabel: String,
+    labelSp: Float,
+    private val reducedMotion: Boolean,
+    private val onSwipeRight: () -> Unit,
+    private val onSwipeLeft: () -> Unit,
+) : FrameLayout(context) {
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val maxReveal = context.dp(110).toFloat()
+    private val threshold = maxReveal * 0.52f
+    private val cardView = card
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, labelSp, resources.displayMetrics)
+        typeface = sansBold
+        textAlign = Paint.Align.CENTER
+    }
+    private val rect = RectF()
+    private val corner = context.dp(20).toFloat()
+    private var downX = 0f
+    private var downY = 0f
+    private var dragging = false
+
+    init {
+        setWillNotDraw(false)
+        addView(card, FrameLayout.LayoutParams(MP, WC))
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.rawX
+                downY = ev.rawY
+                dragging = false
+                cardView.animate().cancel()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - downX
+                val dy = ev.rawY - downY
+                if (!dragging && abs(dx) > slop && abs(dx) > abs(dy) * 1.25f) {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+        }
+        return false
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.rawX
+                downY = ev.rawY
+                dragging = false
+                cardView.animate().cancel()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - downX
+                val dy = ev.rawY - downY
+                if (!dragging && abs(dx) > slop && abs(dx) > abs(dy) * 1.25f) {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (dragging) {
+                    cardView.translationX = dx.coerceIn(-maxReveal, maxReveal)
+                    invalidate()
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                val off = cardView.translationX
+                dragging = false
+                animateBack()
+                if (off >= threshold) onSwipeRight() else if (off <= -threshold) onSwipeLeft()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+                animateBack()
+            }
+        }
+        return true
+    }
+
+    fun resetSwipe() {
+        cardView.animate().cancel()
+        cardView.translationX = 0f
+        invalidate()
+    }
+
+    private fun animateBack() {
+        if (reducedMotion) {
+            cardView.translationX = 0f
+            invalidate()
+        } else {
+            cardView.animate().translationX(0f).setDuration(150).start()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val off = cardView.translationX
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f || off == 0f) return
+        if (off > 0f) {
+            val reveal = off.coerceAtMost(w)
+            canvas.save()
+            canvas.clipRect(0f, 0f, reveal, h)
+            bgPaint.color = pal.accentSoft
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, corner, corner, bgPaint)
+            textPaint.color = pal.accentText
+            drawLabel(canvas, leftLabel, reveal / 2f, h)
+            canvas.restore()
+        } else {
+            val reveal = (-off).coerceAtMost(w)
+            canvas.save()
+            canvas.clipRect(w - reveal, 0f, w, h)
+            bgPaint.color = pal.dangerSoft
+            rect.set(0f, 0f, w, h)
+            canvas.drawRoundRect(rect, corner, corner, bgPaint)
+            textPaint.color = pal.danger
+            drawLabel(canvas, rightLabel, w - reveal / 2f, h)
+            canvas.restore()
+        }
+    }
+
+    private fun drawLabel(canvas: Canvas, label: String, cx: Float, h: Float) {
+        val fm = textPaint.fontMetrics
+        val baseline = h / 2f - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(label, cx, baseline, textPaint)
+    }
 }

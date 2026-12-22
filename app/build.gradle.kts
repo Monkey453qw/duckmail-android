@@ -5,6 +5,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing material is never stored in this repository. CI decodes the keystore
+// from protected GitHub Actions secrets and passes these environment variables; local
+// builds without them produce an unsigned release APK.
+val signingStorePath: String? = System.getenv("DUCKMAIL_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val signingStorePassword: String? = System.getenv("DUCKMAIL_KEYSTORE_PASSWORD")
+val signingKeyAlias: String? = System.getenv("DUCKMAIL_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val signingKeyPassword: String? = System.getenv("DUCKMAIL_KEY_PASSWORD")
+val signingFile = signingStorePath?.let { file(it) }?.takeIf { it.exists() }
+val hasReleaseSigning = signingFile != null && signingStorePassword != null &&
+    signingKeyAlias != null && signingKeyPassword != null
+
 android {
     namespace = "com.monkey453qw.duckmail"
     compileSdk = 34
@@ -13,17 +24,19 @@ android {
         applicationId = "com.monkey453qw.duckmail"
         minSdk = 31
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.2.0"
     }
 
     signingConfigs {
-        create("release") {
-            storeFile = rootProject.file("keystore/duckmail-release.p12")
-            storePassword = "duckmail-release-2026"
-            keyAlias = "duckmail"
-            keyPassword = "duckmail-release-2026"
-            storeType = "pkcs12"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = signingFile
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+                storeType = "pkcs12"
+            }
         }
     }
 
@@ -31,7 +44,9 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -46,8 +61,11 @@ android {
     }
 
     lint {
-        checkReleaseBuilds = false
-        abortOnError = false
+        checkReleaseBuilds = true
+        abortOnError = true
+        warningsAsErrors = false
+        // The app targets SDK 34 on purpose; newer-SDK advisories are not build blockers.
+        disable += setOf("OldTargetApi", "GradleDependency", "AndroidGradlePluginVersion")
     }
 
     testOptions {
@@ -60,6 +78,18 @@ tasks.withType<Test>().configureEach {
     // GitHub runners (HTTP 429), so point it at Google's Maven Central mirror.
     systemProperty("robolectric.dependency.repo.id", "gcs")
     systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
+}
+
+// A signed release is required for anything that will be published.
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+    doFirst {
+        if (!hasReleaseSigning) {
+            throw GradleException(
+                "Release signing is not configured. Set DUCKMAIL_KEYSTORE_PATH, " +
+                    "DUCKMAIL_KEYSTORE_PASSWORD, DUCKMAIL_KEY_ALIAS and DUCKMAIL_KEY_PASSWORD.",
+            )
+        }
+    }
 }
 
 dependencies {

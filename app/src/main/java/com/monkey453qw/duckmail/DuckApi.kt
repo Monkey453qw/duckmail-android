@@ -50,13 +50,48 @@ object DuckApi {
     private const val EMAIL_BASE = "https://quack.duckduckgo.com/api/email"
     private const val BASE = "$EMAIL_BASE/addresses"
     private const val DASHBOARD = "$EMAIL_BASE/dashboard"
-    private const val USER_AGENT = "DuckMail/1.1 (Android)"
+    private const val USER_AGENT = "DuckMail/1.2 (Android)"
     // DuckDuckGo's sign-in endpoints are the ones its web app calls from a browser;
     // a plain browser UA keeps their anomaly check from treating sign-in as a bot.
     private const val AUTH_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
     private const val TIMEOUT_MS = 15_000
     private val ANOMALY_RE = Regex("challenge|captcha|anomaly", RegexOption.IGNORE_CASE)
+    private val LIMIT_MARKERS = listOf("max_number_of_addresses_reached", "maximum of 30")
+    private val PREFIX_RE = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
+
+    // --------------------------------------------------- response parsing (pure)
+
+    /** Extracts the random address prefix from a creation response, or null if malformed. */
+    fun parseCreatedAddress(body: String): String? = runCatching {
+        val prefix = JSONObject(body).optString("address", "").trim()
+        if (prefix.matches(PREFIX_RE)) prefix else null
+    }.getOrNull()
+
+    fun isLimitBody(body: String): Boolean =
+        LIMIT_MARKERS.any { body.contains(it, ignoreCase = true) }
+
+    fun looksLikeAnomaly(body: String): Boolean = ANOMALY_RE.containsMatchIn(body)
+
+    fun parseLoginToken(body: String): String? = runCatching {
+        JSONObject(body).optString("token", "").takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    fun parseDashboardAccessToken(body: String): String? = runCatching {
+        JSONObject(body).optJSONObject("user")?.optString("access_token", "")?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    /** Maps the POST /addresses response (status + body) to a typed result. Pure and testable. */
+    fun mapCreateResponse(code: Int, body: String): CreateResult = when {
+        code in 200..299 -> {
+            val prefix = parseCreatedAddress(body)
+            if (prefix == null) CreateResult.Unexpected else CreateResult.Success("$prefix@duck.com")
+        }
+        code == 401 || code == 403 -> CreateResult.TokenRejected
+        code == 429 -> CreateResult.LimitReached
+        isLimitBody(body) -> CreateResult.LimitReached
+        else -> CreateResult.HttpError(code)
+    }
 
     fun normalizeToken(raw: String): String {
         val trimmed = raw.trim()
@@ -137,15 +172,7 @@ object DuckApi {
             }
             val code = conn.responseCode
             val body = readBody(conn, code)
-            when {
-                code in 200..299 -> AuthResult.EmailSent
-                code == 400 || code == 404 -> AuthResult.InvalidUsername
-                code == 401 -> if (ANOMALY_RE.containsMatchIn(body)) AuthResult.ExtraVerification else AuthResult.InvalidUsername
-                code == 429 -> AuthResult.RateLimited
-                body.contains("unrecognized_username", ignoreCase = true) ||
-                    body.contains("invalid_username", ignoreCase = true) -> AuthResult.InvalidUsername
-                else -> AuthResult.HttpError(code)
-            }
+            mapLoginLinkResponse(code, body)
         } catch (e: IOException) {
             AuthResult.NetworkError
         } catch (e: Exception) {
@@ -153,6 +180,16 @@ object DuckApi {
         } finally {
             runCatching { conn?.disconnect() }
         }
+    }
+
+    fun mapLoginLinkResponse(code: Int, body: String): AuthResult = when {
+        code in 200..299 -> AuthResult.EmailSent
+        code == 400 || code == 404 -> AuthResult.InvalidUsername
+        code == 401 -> if (looksLikeAnomaly(body)) AuthResult.ExtraVerification else AuthResult.InvalidUsername
+        code == 429 -> AuthResult.RateLimited
+        body.contains("unrecognized_username", ignoreCase = true) ||
+            body.contains("invalid_username", ignoreCase = true) -> AuthResult.InvalidUsername
+        else -> AuthResult.HttpError(code)
     }
 
     /**
@@ -178,13 +215,13 @@ object DuckApi {
             val body = readBody(conn, code)
             when {
                 code in 200..299 -> {
-                    val otToken = runCatching { JSONObject(body).optString("token", "") }.getOrDefault("")
-                    if (otToken.isBlank()) AuthResult.Unexpected else fetchAccessToken(otToken)
+                    val otToken = parseLoginToken(body)
+                    if (otToken == null) AuthResult.Unexpected else fetchAccessToken(otToken)
                 }
                 code == 400 -> AuthResult.InvalidPassphrase
                 // Invalid/expired passphrases come back as 401 {"error":"invalid_login_credentials"}.
                 // A 401 carrying a captcha/anomaly challenge is DuckDuckGo's extra-verification flow.
-                code == 401 -> if (ANOMALY_RE.containsMatchIn(body)) AuthResult.ExtraVerification else AuthResult.InvalidPassphrase
+                code == 401 -> if (looksLikeAnomaly(body)) AuthResult.ExtraVerification else AuthResult.InvalidPassphrase
                 code == 429 -> AuthResult.RateLimited
                 else -> AuthResult.HttpError(code)
             }
@@ -214,12 +251,10 @@ object DuckApi {
             val body = readBody(conn, code)
             when {
                 code in 200..299 -> {
-                    val token = runCatching {
-                        JSONObject(body).optJSONObject("user")?.optString("access_token", "") ?: ""
-                    }.getOrDefault("")
-                    if (token.isBlank()) AuthResult.Unexpected else AuthResult.Success(token)
+                    val token = parseDashboardAccessToken(body)
+                    if (token == null) AuthResult.Unexpected else AuthResult.Success(token)
                 }
-                code == 401 && ANOMALY_RE.containsMatchIn(body) -> AuthResult.ExtraVerification
+                code == 401 && looksLikeAnomaly(body) -> AuthResult.ExtraVerification
                 code == 403 -> AuthResult.ExtraVerification
                 code == 429 -> AuthResult.RateLimited
                 else -> AuthResult.HttpError(code)
@@ -251,21 +286,7 @@ object DuckApi {
             conn.outputStream.use { /* empty body */ }
             val code = conn.responseCode
             val body = readBody(conn, code)
-            when {
-                code in 200..299 -> {
-                    val prefix = runCatching { JSONObject(body).optString("address", "") }.getOrDefault("")
-                    if (prefix.isBlank()) {
-                        CreateResult.Unexpected
-                    } else {
-                        CreateResult.Success("$prefix@duck.com")
-                    }
-                }
-                code == 401 || code == 403 -> CreateResult.TokenRejected
-                code == 429 -> CreateResult.LimitReached
-                body.contains("max_number_of_addresses_reached", ignoreCase = true) ||
-                    body.contains("maximum of 30", ignoreCase = true) -> CreateResult.LimitReached
-                else -> CreateResult.HttpError(code)
-            }
+            mapCreateResponse(code, body)
         } catch (e: IOException) {
             CreateResult.NetworkError
         } catch (e: Exception) {

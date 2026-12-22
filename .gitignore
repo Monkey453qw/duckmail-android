@@ -10,4 +10,6 @@
 /app/build/
 dist/
 *.apk
-!keystore/*.p12
+keystore/
+*.p12
+*.jks

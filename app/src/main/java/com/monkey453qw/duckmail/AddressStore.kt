@@ -59,7 +59,8 @@ class AddressStore(context: Context) {
         return list
     }
 
-    fun saveEntries(poolId: String, entries: List<AliasEntry>) {
+    /** Synchronously persists the list. Returns false if the write could not be committed. */
+    fun saveEntries(poolId: String, entries: List<AliasEntry>): Boolean {
         val arr = JSONArray()
         entries.forEach { e ->
             arr.put(
@@ -72,12 +73,14 @@ class AddressStore(context: Context) {
                     .put("pinned", e.pinned),
             )
         }
-        sp.edit().putString(keyEntries(poolId), arr.toString()).apply()
+        return runCatching {
+            sp.edit().putString(keyEntries(poolId), arr.toString()).commit()
+        }.getOrDefault(false)
     }
 
     // --- Daily usage ledger (independent from the address history) ---
 
-    private fun loadUsage(poolId: String): MutableList<Long> {
+    internal fun loadUsage(poolId: String): MutableList<Long> {
         val list = mutableListOf<Long>()
         val raw = sp.getString(keyUsage(poolId), null) ?: return list
         runCatching {
@@ -90,18 +93,20 @@ class AddressStore(context: Context) {
         return list
     }
 
-    private fun saveUsage(poolId: String, timestamps: List<Long>) {
+    private fun saveUsage(poolId: String, timestamps: List<Long>): Boolean {
         val arr = JSONArray()
         timestamps.forEach { arr.put(it) }
-        sp.edit().putString(keyUsage(poolId), arr.toString()).apply()
+        return runCatching {
+            sp.edit().putString(keyUsage(poolId), arr.toString()).commit()
+        }.getOrDefault(false)
     }
 
     /** Records a successful creation. Failed attempts must never call this. */
-    fun addUsage(poolId: String, timestamp: Long = System.currentTimeMillis()) {
+    fun addUsage(poolId: String, timestamp: Long = System.currentTimeMillis()): Boolean {
         val cutoff = timestamp - 48L * 60L * 60L * 1000L
         val list = loadUsage(poolId).filter { it > cutoff }.toMutableList()
         list.add(timestamp)
-        saveUsage(poolId, list)
+        return saveUsage(poolId, list)
     }
 
     fun todayCount(poolId: String, now: Long = System.currentTimeMillis()): Int {
@@ -117,12 +122,12 @@ class AddressStore(context: Context) {
 
     fun serverLimitDay(poolId: String): String? = sp.getString(keyLimitDay(poolId), null)
 
-    fun setServerLimitDay(poolId: String, day: String) {
-        sp.edit().putString(keyLimitDay(poolId), day).apply()
+    fun setServerLimitDay(poolId: String, day: String): Boolean {
+        return runCatching { sp.edit().putString(keyLimitDay(poolId), day).commit() }.getOrDefault(false)
     }
 
-    fun clearServerLimit(poolId: String) {
-        sp.edit().remove(keyLimitDay(poolId)).apply()
+    fun clearServerLimit(poolId: String): Boolean {
+        return runCatching { sp.edit().remove(keyLimitDay(poolId)).commit() }.getOrDefault(false)
     }
 
     private fun keyEntries(poolId: String) = "pool.$poolId.addresses"

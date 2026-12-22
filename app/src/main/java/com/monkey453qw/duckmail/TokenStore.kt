@@ -36,19 +36,31 @@ class TokenStore(context: Context) {
         return cached
     }
 
+    /** Encrypts and commits the token. Returns false (keeping any previous token) on failure. */
     @Synchronized
-    fun save(token: String) {
-        val encrypted = encrypt(token)
-        sp.edit().putString(KEY_CIPHERTEXT, encrypted).commit()
-        cached = token
-        loaded = true
+    fun save(token: String): Boolean {
+        return try {
+            val encrypted = encrypt(token)
+            val ok = sp.edit().putString(KEY_CIPHERTEXT, encrypted).commit()
+            if (ok) {
+                cached = token
+                loaded = true
+            }
+            ok
+        } catch (e: Exception) {
+            false
+        }
     }
 
+    /** Removes the stored token. Returns false if the change could not be committed. */
     @Synchronized
-    fun clear() {
-        sp.edit().clear().commit()
-        cached = null
-        loaded = true
+    fun clear(): Boolean {
+        val ok = runCatching { sp.edit().clear().commit() }.getOrDefault(false)
+        if (ok) {
+            cached = null
+            loaded = true
+        }
+        return ok
     }
 
     private fun encrypt(plain: String): String {

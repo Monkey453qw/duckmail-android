@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT as MP
@@ -13,7 +14,6 @@ import android.view.Window
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
@@ -65,34 +65,61 @@ internal fun MainActivity.switchColors(): NeuSwitch.SwitchColors {
     )
 }
 
-internal fun MainActivity.showMenu(anchor: View) {
-    val popup = PopupMenu(this, anchor)
-    popup.menu.add(0, 1, 0, "Settings")
-    popup.menu.add(0, 2, 1, if (token == null) "Add token" else "Change token")
-    popup.menu.add(0, 3, 2, "How it works")
-    if (entries.isNotEmpty()) popup.menu.add(0, 4, 3, "Clear history")
-    popup.setOnMenuItemClickListener { item ->
-        when (item.itemId) {
-            1 -> {
-                showSettings()
-                true
-            }
-            2 -> {
-                showTokenDialog()
-                true
-            }
-            3 -> {
-                showAboutDialog()
-                true
-            }
-            4 -> {
-                requestClearHistory()
-                true
-            }
-            else -> false
+internal fun MainActivity.showMenu() {
+    val p = palette
+    val col = dialogColumn()
+    var dlg: Dialog? = null
+    fun item(label: String, iconRes: Int, style: BtnStyle = BtnStyle.SECONDARY, action: () -> Unit) {
+        val b = NeuButton(this, label, p, style, 48, 16f, iconRes = iconRes, textScale = prefs.textScale) {
+            dlg?.dismiss()
+            main.post { action() }
         }
+        col.addView(b, llp(MP, dpi(48), top = 8))
     }
-    popup.show()
+    col.addView(dTitle("Menu"))
+    item("Settings", R.drawable.ic_tag) { showSettings() }
+    item(if (token == null) "Add token" else "Change token", R.drawable.ic_shield) { showTokenDialog() }
+    item("How it works", R.drawable.ic_brand_duck) { showAboutDialog() }
+    if (entries.isNotEmpty()) {
+        item("Clear history…", R.drawable.ic_trash, BtnStyle.DANGER) { requestClearHistory() }
+    }
+    val cancel = NeuButton(this, "Cancel", p, BtnStyle.GHOST, 44, 15f, textScale = prefs.textScale) {
+        dlg?.dismiss()
+    }
+    col.addView(cancel, llp(MP, dpi(44), top = 6))
+    dlg = showPanel(dialogPanel(col))
+}
+
+// ------------------------------------------------------------------ address actions
+
+internal fun MainActivity.showEntryActions(entry: AliasEntry) {
+    val p = palette
+    val col = dialogColumn()
+    var dlg: Dialog? = null
+    col.addView(dTitle("Address actions"))
+    col.addView(
+        t(entry.address, 13f, p.inkSecondary, monoNormal).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        },
+        llp(MP, WC, top = 6),
+    )
+    fun item(label: String, style: BtnStyle = BtnStyle.SECONDARY, action: () -> Unit) {
+        val b = NeuButton(this, label, p, style, 48, 16f, textScale = prefs.textScale) {
+            dlg?.dismiss()
+            main.post { action() }
+        }
+        col.addView(b, llp(MP, dpi(48), top = 8))
+    }
+    item("Copy address") { copyEntry(entry) }
+    item(if (entry.note.isBlank()) "Add note" else "Edit note") { showNoteDialog(entry) }
+    item(if (entry.pinned) "Unpin" else "Pin to top") { togglePin(entry.id) }
+    item("Remove from history…", BtnStyle.DANGER) { requestDelete(entry) }
+    val cancel = NeuButton(this, "Cancel", p, BtnStyle.GHOST, 44, 15f, textScale = prefs.textScale) {
+        dlg?.dismiss()
+    }
+    col.addView(cancel, llp(MP, dpi(44), top = 6))
+    dlg = showPanel(dialogPanel(col))
 }
 
 // ------------------------------------------------------------------ create
@@ -548,13 +575,17 @@ internal fun MainActivity.showRemoveTokenConfirm() {
     }
     val remove = NeuButton(this, "Remove", p, BtnStyle.DANGER, 52, 18f, textScale = prefs.textScale) {
         dlg?.dismiss()
-        tokenStore.clear()
-        token = null
-        poolId = null
-        entries.clear()
-        searchQuery = ""
-        inFlight = false
-        showBannerAndRender(Banner("Token removed from this phone.", Tone.OK))
+        if (tokenStore.clear()) {
+            token = null
+            poolId = null
+            entries.clear()
+            searchQuery = ""
+            showBannerAndRender(Banner("Token removed from this phone.", Tone.OK))
+        } else {
+            showBannerAndRender(
+                Banner("Couldn't remove the token from secure storage. Try again.", Tone.ERROR, autoDismiss = false),
+            )
+        }
     }
     row.addView(cancel, LinearLayout.LayoutParams(0, dpi(52), 1f))
     row.addView(remove, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginStart = dpi(8) })
@@ -571,7 +602,8 @@ internal fun MainActivity.showTokenDialog() {
         dBody(
             "Only needed if you already have a token from desktop browser developer tools " +
                 "(Network tab → POST to quack.duckduckgo.com/api/email/addresses → Authorization: Bearer eyJ…). " +
-                "On a phone you can skip this and sign in with your Duck Address.",
+                "On a phone you can skip this and sign in with your Duck Address. " +
+                "A pasted token is verified first; a rejected token is never saved over your current connection.",
         ),
         llp(MP, WC, top = 8),
     )
@@ -648,12 +680,15 @@ internal fun MainActivity.showAboutDialog() {
     )
     para("How creating works", top = 14, face = sansBold, color = p.ink, size = 14f)
     para(
-        "• Each tap asks DuckDuckGo for one new random @duck.com address. You can't pick the prefix — " +
-            "DuckDuckGo only offers a custom username once, at signup on duckduckgo.com/email/choose-address.\n" +
+        "• Tap the floating + New button to ask DuckDuckGo for one new random @duck.com address. " +
+            "You can't pick the prefix — DuckDuckGo only offers a custom username once, at signup.\n" +
             "• DuckDuckGo limits accounts to 30 new addresses per day. DuckMail counts your successes, " +
             "warns when you're low, locks after a server limit response, and stops at your self-cap (default 30).\n" +
-            "• Tap an address to copy it, long-press to add a note, pin or remove rows, or clear local history. " +
-            "Clearing history never deletes addresses at DuckDuckGo.\n" +
+            "• Tap an address to copy it, swipe right to pin it to the top, swipe left to remove it from " +
+            "history, or long-press for all actions including notes. Clearing history never deletes " +
+            "addresses at DuckDuckGo.\n" +
+            "• A creation request keeps running if the screen is rotated or recreated, and its result " +
+            "is saved to the right account history.\n" +
             "• History and daily usage are stored separately for each token you add.",
     )
     para("Getting your token", top = 14, face = sansBold, color = p.ink, size = 14f)
@@ -679,7 +714,7 @@ internal fun MainActivity.showAboutDialog() {
             "quack.duckduckgo.com over HTTPS.",
     )
     para(
-        "DuckMail 1.1.0 · Not affiliated with DuckDuckGo. quack.duckduckgo.com is an internal endpoint " +
+        "DuckMail 1.2.0 · Not affiliated with DuckDuckGo. quack.duckduckgo.com is an internal endpoint " +
             "and may change or rate-limit without notice.",
         top = 14, color = p.inkMuted, size = 11.5f,
     )
@@ -874,6 +909,12 @@ internal fun MainActivity.showSettings() {
         },
         top = 6,
     )
+    bodyAdd(
+        t("On the main screen: swipe an address right to pin or unpin it, swipe left to remove it from history, or long-press for all actions.", 12f, p.inkMuted).apply {
+            setLineSpacing(dpi(2).toFloat(), 1f)
+        },
+        top = 6,
+    )
     val clearBtn = NeuButton(
         this, "Clear history…", p, BtnStyle.DANGER, 48, 16f,
         iconRes = R.drawable.ic_trash, textScale = prefs.textScale,
@@ -902,7 +943,7 @@ internal fun MainActivity.showSettings() {
     bodyAdd(changeBtn, top = 8, height = dpi(48))
     bodyAdd(
         t(
-            "DuckMail 1.1.0 · Local-only history. No telemetry, no logs. Not affiliated with DuckDuckGo.",
+            "DuckMail 1.2.0 · Local-only history. No telemetry, no logs. Not affiliated with DuckDuckGo.",
             11.5f, p.inkMuted,
         ).apply { setLineSpacing(dpi(2).toFloat(), 1f) },
         top = 12,
