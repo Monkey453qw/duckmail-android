@@ -103,7 +103,7 @@ class LaunchTest {
         a.poolId = pid
         val now = System.currentTimeMillis()
         a.entries = mutableListOf(
-            AliasEntry("1", "pinned@duck.com", "note", now, 0, true),
+            AliasEntry("1", "first@duck.com", "note", now, 0, false),
             AliasEntry("2", "plain@duck.com", "", now - 1000, 0, false),
         )
         a.store.saveEntries(pid, a.entries)

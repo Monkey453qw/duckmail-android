@@ -5,7 +5,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+// Robolectric provides the real org.json implementation (the plain Android unit-test stub
+// returns defaults for JSONObject methods).
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [31])
 class DuckApiTest {
 
     @Test
