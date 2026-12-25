@@ -139,9 +139,8 @@ internal fun MailboxActivity.renderReader(col: LinearLayout) {
         val safe = ReaderSanitizer.sanitizeHtml(m.body)
         val source = if (safe.isBlank()) "<p>This message has no displayable text content.</p>" else safe
         bodyTv.text = Html.fromHtml(source, Html.FROM_HTML_MODE_LEGACY)
-        bodyTv.isClickable = false
-        bodyTv.linksClickable = false
-        bodyTv.movementMethod = null
+        bodyTv.setTextIsSelectable(true)
+        bodyTv.movementMethod = ReaderLinkMovementMethod.instance
     } else {
         bodyTv.text = m.body.ifBlank { "This message has no displayable text content." }
         bodyTv.setTextIsSelectable(true)

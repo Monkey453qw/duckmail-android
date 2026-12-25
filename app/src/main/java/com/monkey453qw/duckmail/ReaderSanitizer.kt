@@ -4,9 +4,9 @@ import java.util.Locale
 
 /**
  * Strict whitelist sanitizer for HTML email bodies before handing them to Android's
- * Html.fromHtml. Scripts, styles, forms, frames, media, event handlers and all attributes
- * are dropped; links become plain underlined text (no href), images become text
- * placeholders, and remote images are never fetched.
+ * Html.fromHtml. Scripts, styles, forms, frames, media and event handlers are dropped;
+ * only http, https and mailto links keep their href, all other links become plain
+ * underlined text, images become text placeholders, and remote images are never fetched.
  */
 object ReaderSanitizer {
     private val tokenRegex = Regex(
@@ -16,6 +16,12 @@ object ReaderSanitizer {
         "\\balt\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))",
         RegexOption.IGNORE_CASE,
     )
+    private val hrefRegex = Regex(
+        """\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val schemeRegex = Regex("^([a-z][a-z0-9+.-]*):", RegexOption.IGNORE_CASE)
+    private val controlChars = Regex("[\\u0000-\\u001F\\u007F-\\u009F]")
     private val htmlHintRegex = Regex("<[a-zA-Z!/]")
     private val remoteImgRegex = Regex("<img\\b", RegexOption.IGNORE_CASE)
 
@@ -41,6 +47,7 @@ object ReaderSanitizer {
         val src = raw ?: return ""
         val out = StringBuilder(minOf(src.length + 32, MAX_OUTPUT))
         val dropStack = ArrayList<String>()
+        val anchorStack = ArrayList<Boolean>()
         var last = 0
         for (m in tokenRegex.findAll(src)) {
             if (m.range.first > last) {
@@ -82,24 +89,49 @@ object ReaderSanitizer {
                 continue
             }
             if (tagName == "a") {
-                if (closing) out.append("</u>") else out.append("<u>")
+                if (closing) {
+                    val safe = if (anchorStack.isNotEmpty()) anchorStack.removeAt(anchorStack.size - 1) else false
+                    out.append(if (safe) "</a>" else "</u>")
+                } else {
+                    val url = extractSafeHref(token)
+                    val safe = url != null
+                    anchorStack.add(safe)
+                    if (safe) {
+                        out.append("<a href=\"")
+                        appendAttributeEscaped(out, url!!)
+                        out.append("\">")
+                    } else {
+                        out.append("<u>")
+                    }
+                    if (selfClosing) {
+                        out.append(if (safe) "</a>" else "</u>")
+                        anchorStack.removeAt(anchorStack.size - 1)
+                    }
+                }
                 continue
             }
             if (tagName in allowedTags) {
-                if (tagName == "br" || tagName == "hr") {
-                    if (!closing) out.append("<$tagName>")
-                } else if (closing) {
-                    out.append("</$tagName>")
-                } else if (selfClosing) {
-                    out.append("<$tagName></$tagName>")
-                } else {
-                    out.append("<$tagName>")
+                when {
+                    tagName == "br" || tagName == "hr" -> if (!closing) out.append("<$tagName>")
+                    closing -> out.append("</$tagName>")
+                    selfClosing -> out.append("<$tagName></$tagName>")
+                    else -> out.append("<$tagName>")
                 }
             }
             // Unknown safe-ish tags are unwrapped; their inner text is still visited.
         }
         if (last < src.length && dropStack.isEmpty()) appendText(out, src.substring(last))
         return out.toString()
+    }
+
+    private fun extractSafeHref(token: String): String? {
+        val m = hrefRegex.find(token) ?: return null
+        val raw = m.groupValues[1].ifEmpty { m.groupValues[2].ifEmpty { m.groupValues[3] } }
+        val decoded = OtpExtractor.decodeHtmlEntities(raw)
+        val url = controlChars.replace(decoded, "").trim()
+        if (url.isEmpty()) return null
+        val scheme = schemeRegex.find(url)?.groupValues?.get(1)?.lowercase(Locale.ROOT) ?: return null
+        return if (scheme == "http" || scheme == "https" || scheme == "mailto") url else null
     }
 
     private fun extractAlt(token: String): String {
@@ -135,6 +167,20 @@ object ReaderSanitizer {
                 out.append(ch)
                 added++
             }
+        }
+    }
+
+    private fun appendAttributeEscaped(out: StringBuilder, text: String) {
+        for (ch in text) {
+            val s = when (ch) {
+                '&' -> "&amp;"
+                '<' -> "&lt;"
+                '>' -> "&gt;"
+                '"' -> "&quot;"
+                '\'' -> "&#39;"
+                else -> null
+            }
+            out.append(s ?: ch.toString())
         }
     }
 }
